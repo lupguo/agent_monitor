@@ -344,3 +344,47 @@ func TestSubagent(t *testing.T) {
 		t.Errorf("agent trace = %q/%q", a.TraceKey, a.TraceName)
 	}
 }
+
+// TestContinuationTurn pins R10: an assistant reply after a turn ended with
+// no new prompt opens an implicit turn keyed by the assistant entry's uuid.
+func TestContinuationTurn(t *testing.T) {
+	const c = `"sessionId":"s1","cwd":"/tmp/repo","gitBranch":"main"`
+	lines := []string{
+		`{"type":"user","uuid":"u1","promptId":"p1",` + c + `,"timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant","uuid":"a1",` + c + `,"timestamp":"2026-11-11T10:00:01Z","message":{"id":"msg_a","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`{"type":"system","subtype":"turn_duration","uuid":"y1",` + c + `,"durationMs":1000,"timestamp":"2026-11-11T10:00:01.5Z"}`,
+		`{"type":"user","uuid":"m1","isMeta":true,` + c + `,"timestamp":"2026-11-11T10:00:02Z","message":{"role":"user","content":"<local-command-stdout>x</local-command-stdout>"}}`,
+		`{"type":"assistant","uuid":"a2",` + c + `,"timestamp":"2026-11-11T10:00:03Z","message":{"id":"msg_b","model":"m","content":[{"type":"tool_use","id":"toolu_c","name":"Bash","input":{"command":"ls"}}],"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`{"type":"user","uuid":"u2",` + c + `,"timestamp":"2026-11-11T10:00:04Z","toolUseResult":{},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_c","content":"x"}]}}`,
+		`{"type":"assistant","uuid":"a3",` + c + `,"timestamp":"2026-11-11T10:00:05Z","message":{"id":"msg_c","model":"m","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`{"type":"system","subtype":"turn_duration","uuid":"y2",` + c + `,"durationMs":3000,"timestamp":"2026-11-11T10:00:05.5Z"}`,
+	}
+	p := openParser(t, mainFixture)
+	var recs []event.Record
+	for _, l := range lines {
+		recs = append(recs, p.Feed([]byte(l), baseNow)...)
+	}
+	recs = append(recs, p.Flush()...)
+	m := byKey(t, recs)
+	for _, k := range []string{"gen:msg_b", "gen:msg_c", "tool:toolu_c"} {
+		r, ok := m[k]
+		if !ok {
+			t.Fatalf("missing %q in %v", k, keys(recs))
+		}
+		if r.TraceKey != "a2" || r.Obs.ParentKey != "turn:a2" || r.TraceName != "(continuation)" {
+			t.Errorf("%s: trace %q/%q parent %q", k, r.TraceKey, r.TraceName, r.Obs.ParentKey)
+		}
+	}
+	root, ok := m["turn:a2"]
+	if !ok {
+		t.Fatalf("missing turn:a2 in %v", keys(recs))
+	}
+	if root.TraceKey != "a2" || root.Obs.Input != nil || !root.Obs.Start.Equal(ts(t, "10:00:03")) || !root.Obs.End.Equal(ts(t, "10:00:05.5")) {
+		t.Errorf("turn:a2 = trace %q input %+v times %v..%v", root.TraceKey, root.Obs.Input, root.Obs.Start, root.Obs.End)
+	}
+	for _, r := range recs {
+		if r.TraceKey == "" {
+			t.Errorf("%s has empty TraceKey", r.Obs.Key)
+		}
+	}
+}

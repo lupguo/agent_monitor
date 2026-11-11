@@ -14,9 +14,11 @@ type Sink func([]event.Record)
 
 // Options configures a Collector.
 type Options struct {
-	// IdleFlush flushes a file's parser once no new line has arrived for this
-	// long. Zero or negative disables idle flushing.
-	IdleFlush time.Duration
+	// FinalFlush flushes a file's parser (closing open tools as incomplete and
+	// the open turn) once no new line has arrived for this long. It must be
+	// far longer than any pause inside a turn, e.g. a permission prompt left
+	// unanswered for hours. Zero or negative disables it.
+	FinalFlush time.Duration
 	// Now returns the current time; defaults to time.Now.
 	Now func() time.Time
 }
@@ -122,13 +124,13 @@ func (c *Collector) FlushSession(agent, sessionID string) {
 }
 
 // Tick runs parser.Tick for every open file and flushes files idle for at
-// least IdleFlush.
+// least FinalFlush.
 func (c *Collector) Tick() {
 	now := c.opt.Now()
 	for _, path := range c.openPaths() {
 		st := c.files[path]
 		c.emit(st.parser.Tick(now))
-		if c.opt.IdleFlush > 0 && now.Sub(st.lastActive) >= c.opt.IdleFlush {
+		if c.opt.FinalFlush > 0 && now.Sub(st.lastActive) >= c.opt.FinalFlush {
 			c.FlushFile(path)
 		}
 	}

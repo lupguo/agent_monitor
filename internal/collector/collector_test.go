@@ -116,7 +116,7 @@ func TestCollectorStreams(t *testing.T) {
 	writeLines(t, mainPath, lines[:4], false)
 
 	rec := &recorder{}
-	c := New(adapters(dir), rec.sink, Options{IdleFlush: time.Minute})
+	c := New(adapters(dir), rec.sink, Options{FinalFlush: 24 * time.Hour})
 	if err := c.Poke(mainPath); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestPokeIgnoresUnmatched(t *testing.T) {
 	other := filepath.Join(dir, "notes.txt")
 	writeLines(t, other, [][]byte{[]byte("hello")}, false)
 	rec := &recorder{}
-	c := New(adapters(dir), rec.sink, Options{IdleFlush: time.Minute})
+	c := New(adapters(dir), rec.sink, Options{FinalFlush: 24 * time.Hour})
 	if err := c.Poke(other); err != nil {
 		t.Fatal(err)
 	}
@@ -149,14 +149,14 @@ func TestPokeIgnoresUnmatched(t *testing.T) {
 	}
 }
 
-func TestIdleFlush(t *testing.T) {
+func TestFinalFlush(t *testing.T) {
 	dir, mainPath, _ := fixture(t)
 	lines := fixtureLines(t, mainPath)
 	writeLines(t, mainPath, lines[:3], false)
 
 	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	rec := &recorder{}
-	c := New(adapters(dir), rec.sink, Options{IdleFlush: time.Minute, Now: func() time.Time { return now }})
+	c := New(adapters(dir), rec.sink, Options{FinalFlush: 24 * time.Hour, Now: func() time.Time { return now }})
 	if err := c.Poke(mainPath); err != nil {
 		t.Fatal(err)
 	}
@@ -164,13 +164,14 @@ func TestIdleFlush(t *testing.T) {
 		t.Fatalf("before idle: %q", rec.keys())
 	}
 
-	now = now.Add(30 * time.Second)
+	// Idle well past the old 1h idle flush but below FinalFlush: nothing.
+	now = now.Add(23 * time.Hour)
 	c.Tick()
 	if len(rec.recs) != 0 {
-		t.Fatalf("not yet idle: %q", rec.keys())
+		t.Fatalf("flushed before FinalFlush: %q", rec.keys())
 	}
 
-	now = now.Add(31 * time.Second)
+	now = now.Add(time.Hour)
 	c.Tick()
 	m := map[string]event.Record{}
 	for _, r := range rec.recs {
@@ -180,7 +181,7 @@ func TestIdleFlush(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing tool:toolu_1 in %q", rec.keys())
 	}
-	if tool.Obs.Level == "" {
+	if tool.Obs.Level != "WARNING" {
 		t.Errorf("tool:toolu_1 should be marked incomplete, level %q", tool.Obs.Level)
 	}
 	if _, ok := m["turn:p1"]; !ok {
@@ -189,10 +190,55 @@ func TestIdleFlush(t *testing.T) {
 
 	// A second idle Tick must not re-emit anything.
 	rec.reset()
-	now = now.Add(time.Hour)
+	now = now.Add(48 * time.Hour)
 	c.Tick()
 	if len(rec.recs) != 0 {
 		t.Fatalf("re-emitted after flush: %q", rec.keys())
+	}
+}
+
+// TestLongPauseMidTurn pins R10: a pause over an hour inside a turn (e.g. a
+// permission prompt) must not cut the turn short.
+func TestLongPauseMidTurn(t *testing.T) {
+	dir, mainPath, _ := fixture(t)
+	lines := fixtureLines(t, mainPath)
+	writeLines(t, mainPath, lines[:3], false)
+
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	rec := &recorder{}
+	c := New(adapters(dir), rec.sink, Options{FinalFlush: 24 * time.Hour, Now: func() time.Time { return now }})
+	if err := c.Poke(mainPath); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 61; i++ {
+		now = now.Add(time.Minute)
+		c.Tick()
+	}
+	if len(rec.recs) != 0 {
+		t.Fatalf("emitted during pause: %q", rec.keys())
+	}
+	writeLines(t, mainPath, lines[3:], true)
+	if err := c.Poke(mainPath); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"gen:msg_1", "gen:msg_2", "gen:msg_3", "tool:toolu_1", "tool:toolu_2", "turn:p1"}
+	if got := rec.keys(); !sortedEq(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for _, r := range rec.recs {
+		if r.TraceKey != "p1" || r.Obs.Kind != event.KindTurn && r.Obs.ParentKey != "turn:p1" {
+			t.Errorf("%s: trace %q parent %q", r.Obs.Key, r.TraceKey, r.Obs.ParentKey)
+		}
+		switch r.Obs.Key {
+		case "tool:toolu_1":
+			if r.Obs.Level != "" {
+				t.Errorf("tool:toolu_1 level %q, want normal", r.Obs.Level)
+			}
+		case "turn:p1":
+			if end := time.Date(2026, 11, 11, 10, 0, 9, 500e6, time.UTC); !r.Obs.End.Equal(end) {
+				t.Errorf("turn end %v, want %v", r.Obs.End, end)
+			}
+		}
 	}
 }
 
@@ -201,7 +247,7 @@ func TestFlushFileFreshParserKeepsOffset(t *testing.T) {
 	lines := fixtureLines(t, mainPath)
 	writeLines(t, mainPath, lines[:4], false)
 	rec := &recorder{}
-	c := New(adapters(dir), rec.sink, Options{IdleFlush: time.Minute})
+	c := New(adapters(dir), rec.sink, Options{FinalFlush: 24 * time.Hour})
 	if err := c.Poke(mainPath); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +289,7 @@ func TestReplayNoDuplicates(t *testing.T) {
 		added += n
 	}
 
-	a := New(adapters(dir), sink, Options{IdleFlush: time.Minute})
+	a := New(adapters(dir), sink, Options{FinalFlush: 24 * time.Hour})
 	for _, p := range []string{mainPath, subPath} {
 		if err := a.ImportFile(p); err != nil {
 			t.Fatal(err)
@@ -268,7 +314,7 @@ func TestReplayNoDuplicates(t *testing.T) {
 	}
 
 	added = 0
-	b := New(adapters(dir), sink, Options{IdleFlush: time.Minute})
+	b := New(adapters(dir), sink, Options{FinalFlush: 24 * time.Hour})
 	for _, p := range []string{mainPath, subPath} {
 		if err := b.ImportFile(p); err != nil {
 			t.Fatal(err)
@@ -285,7 +331,7 @@ func TestReplayNoDuplicates(t *testing.T) {
 func TestFlushSession(t *testing.T) {
 	dir, mainPath, subPath := fixture(t)
 	rec := &recorder{}
-	c := New(adapters(dir), rec.sink, Options{IdleFlush: time.Hour})
+	c := New(adapters(dir), rec.sink, Options{FinalFlush: 24 * time.Hour})
 	for _, p := range []string{mainPath, subPath} {
 		if err := c.Poke(p); err != nil {
 			t.Fatal(err)
@@ -357,7 +403,7 @@ func TestRestartMidTurn(t *testing.T) {
 		}
 	}
 
-	a := New(adapters(dir), sink, Options{IdleFlush: time.Minute})
+	a := New(adapters(dir), sink, Options{FinalFlush: 24 * time.Hour})
 	if err := a.Poke(mainPath); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +417,7 @@ func TestRestartMidTurn(t *testing.T) {
 
 	// Restart: a fresh collector replays the file from offset 0.
 	added = nil
-	b := New(adapters(dir), sink, Options{IdleFlush: time.Minute})
+	b := New(adapters(dir), sink, Options{FinalFlush: 24 * time.Hour})
 	if err := b.Poke(mainPath); err != nil {
 		t.Fatal(err)
 	}

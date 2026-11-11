@@ -110,7 +110,7 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger) error 
 			d.snd.Kick()
 		}
 	}
-	d.coll = collector.New(d.adapters, sink, collector.Options{IdleFlush: cfg.Daemon.IdleFlush})
+	d.coll = collector.New(d.adapters, sink, collector.Options{FinalFlush: cfg.Daemon.StartupLookback})
 	for _, a := range d.adapters {
 		d.roots = append(d.roots, a.Roots()...)
 	}

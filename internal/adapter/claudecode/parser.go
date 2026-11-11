@@ -16,6 +16,7 @@ const (
 	traceNameRunes     = 60
 	statusMessageRunes = 200
 	syntheticModel     = "<synthetic>"
+	continuationName   = "(continuation)"
 )
 
 // recCtx is the trace placement shared by observations of one turn/agent.
@@ -225,6 +226,7 @@ func (p *Parser) handleAssistant(e *entry, t time.Time) []event.Record {
 	if p.gen != nil && p.gen.id != m.ID {
 		out = p.finalizeGen()
 	}
+	p.ensureTurn(e, t)
 	// A line for a generation that was already emitted cannot be re-emitted;
 	// its tools and text still count.
 	emitted := p.gen == nil && p.emittedGens[m.ID]
@@ -380,6 +382,7 @@ func (p *Parser) handleUser(e *entry, t time.Time) []event.Record {
 		return out
 	}
 	if hasResult {
+		p.ensureTurn(e, t)
 		var out []event.Record
 		for _, b := range bs {
 			if b.Type != "tool_result" {
@@ -441,6 +444,23 @@ func (p *Parser) startTurn(e *entry, t time.Time, prompt string) {
 	p.pendingInput = []event.Part{{Role: "user", Category: event.CategoryPrompt, Text: prompt}}
 }
 
+// ensureTurn opens an implicit turn in a main file when e needs one but none
+// is open: the model replied after a turn ended without a new prompt (e.g.
+// after a local command), or the parser was recreated mid-turn. It is keyed
+// by e's uuid so a replay yields the same keys.
+func (p *Parser) ensureTurn(e *entry, t time.Time) {
+	if p.agentID != "" || p.turn != nil || e.UUID == "" {
+		return
+	}
+	p.turn = &turnState{
+		key:      e.UUID,
+		name:     continuationName,
+		start:    t,
+		tags:     map[string]bool{},
+		metadata: map[string]string{},
+	}
+}
+
 func (p *Parser) closeTurn(end time.Time) []event.Record {
 	tr := p.turn
 	if tr == nil {
@@ -462,7 +482,7 @@ func (p *Parser) closeTurn(end time.Time) []event.Record {
 		Name:     "turn",
 		Start:    tr.start,
 		End:      end,
-		Input:    []event.Part{{Role: "user", Category: event.CategoryPrompt, Text: tr.prompt}},
+		Input:    promptInput(tr.prompt),
 		Output:   assistantOutput(tr.lastText),
 		Metadata: tr.metadata,
 		Tags:     tags,
@@ -522,6 +542,13 @@ func (p *Parser) agentRecord() event.Record {
 		Output:    assistantOutput(p.agentLastText),
 	}
 	return p.record(recCtx{traceKey: p.subTraceKey()}, obs)
+}
+
+func promptInput(text string) []event.Part {
+	if text == "" {
+		return nil
+	}
+	return []event.Part{{Role: "user", Category: event.CategoryPrompt, Text: text}}
 }
 
 func assistantOutput(text string) []event.Part {
