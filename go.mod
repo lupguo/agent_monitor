@@ -3,6 +3,7 @@ module github.com/lupguo/agent_monitor
 go 1.26.1
 
 require (
+	github.com/fsnotify/fsnotify v1.10.1
 	go.opentelemetry.io/proto/otlp v1.11.1
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
