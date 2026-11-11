@@ -10,6 +10,11 @@ import (
 	"github.com/lupguo/agent_monitor/internal/event"
 )
 
+const (
+	traceNameRunes     = 60
+	statusMessageRunes = 200
+)
+
 // Pipeline enriches, filters, redacts and truncates records.
 type Pipeline struct {
 	cfg    *config.Config
@@ -102,7 +107,9 @@ func (p *Pipeline) Process(recs []event.Record) []event.Record {
 		}
 		rec.Obs.Input = proc(rec.Obs.Input)
 		rec.Obs.Output = proc(rec.Obs.Output)
-		rec.Obs.StatusMessage = p.red.Apply(rec.Obs.StatusMessage)
+		// Redact before cutting so a secret at the cut is never half-kept.
+		rec.TraceName = firstRunes(p.red.Apply(rec.TraceName), traceNameRunes)
+		rec.Obs.StatusMessage = firstRunes(p.red.Apply(rec.Obs.StatusMessage), statusMessageRunes)
 		for c, n := range maxOrig {
 			meta["truncated_"+string(c)] = strconv.Itoa(n)
 		}

@@ -2,9 +2,11 @@ package claudecode
 
 import (
 	"bufio"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -430,4 +432,30 @@ func TestGenerationStart(t *testing.T) {
 			t.Errorf("gen:msg_a start = %v, want first line 10:00:08", g.Start)
 		}
 	})
+}
+
+// TestParserLeavesCutsToPipeline pins R13: the parser passes the trace name
+// (one line, at most 500 runes) and the full error text on; the pipeline
+// redacts them before cutting.
+func TestParserLeavesCutsToPipeline(t *testing.T) {
+	const c = `"sessionId":"s1","cwd":"/tmp/repo","gitBranch":"main"`
+	prompt, _ := json.Marshal("第一行\n" + strings.Repeat("x", 600))
+	errText, _ := json.Marshal(strings.Repeat("e", 300))
+	lines := []string{
+		`{"type":"user","uuid":"u1","promptId":"p1",` + c + `,"timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":` + string(prompt) + `}}`,
+		`{"type":"assistant","uuid":"a1",` + c + `,"timestamp":"2026-11-11T10:00:01Z","message":{"id":"msg_a","model":"m","content":[{"type":"tool_use","id":"toolu_a","name":"Read","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`{"type":"user","uuid":"u2",` + c + `,"timestamp":"2026-11-11T10:00:02Z","toolUseResult":{},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_a","content":` + string(errText) + `,"is_error":true}]}}`,
+	}
+	p := openParser(t, mainFixture)
+	var recs []event.Record
+	for _, l := range lines {
+		recs = append(recs, p.Feed([]byte(l), baseNow)...)
+	}
+	tool := byKey(t, recs)["tool:toolu_a"]
+	if want := "第一行 " + strings.Repeat("x", 496); tool.TraceName != want {
+		t.Errorf("trace name = %q (%d runes), want %d runes", tool.TraceName, len([]rune(tool.TraceName)), len([]rune(want)))
+	}
+	if tool.Obs.StatusMessage != strings.Repeat("e", 300) {
+		t.Errorf("status message %d runes, want full 300", len([]rune(tool.Obs.StatusMessage)))
+	}
 }

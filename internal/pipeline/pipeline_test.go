@@ -112,3 +112,34 @@ func TestProcessEnrichAndExclude(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 }
+
+// TestRedactTraceNameAndStatus pins R13: trace names and status messages are
+// redacted before they are cut, so a secret at the cut is never half-kept.
+func TestRedactTraceNameAndStatus(t *testing.T) {
+	const key = "AKIAABCDEFGHIJKLMNOP"
+	p, err := New(&config.Config{Redact: config.Redact{Enabled: true}}, func(string) string { return "r" }, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []event.Record{
+		{TraceName: strings.Repeat("a", 50) + key + " tail", Obs: event.Observation{StatusMessage: strings.Repeat("中", 190) + key + strings.Repeat("z", 30)}},
+		{TraceName: "列出文件"},
+	}
+	out := p.Process(in)
+	name, status := out[0].TraceName, out[0].Obs.StatusMessage
+	if strings.Contains(name, "AKIA") || strings.Contains(name, "ABCDE") {
+		t.Errorf("trace name leaks key: %q", name)
+	}
+	if n := len([]rune(name)); n != 60 {
+		t.Errorf("trace name %d runes, want 60: %q", n, name)
+	}
+	if strings.Contains(status, "AKIA") || strings.Contains(status, "ABCDE") {
+		t.Errorf("status message leaks key: %q", status)
+	}
+	if n := len([]rune(status)); n != 200 {
+		t.Errorf("status message %d runes, want 200", n)
+	}
+	if out[1].TraceName != "列出文件" {
+		t.Errorf("short trace name = %q", out[1].TraceName)
+	}
+}

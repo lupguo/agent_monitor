@@ -14,3 +14,15 @@ func Truncate(s string, max int) (string, int, bool) {
 	n := len(r) - head - tail
 	return string(r[:head]) + fmt.Sprintf("…[truncated %d chars]…", n) + string(r[len(r)-tail:]), len(r), true
 }
+
+// firstRunes returns the first n runes of s.
+func firstRunes(s string, n int) string {
+	i := 0
+	for pos := range s {
+		if i == n {
+			return s[:pos]
+		}
+		i++
+	}
+	return s
+}

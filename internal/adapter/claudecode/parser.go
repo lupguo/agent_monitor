@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	traceNameRunes     = 60
-	statusMessageRunes = 200
-	syntheticModel     = "<synthetic>"
-	continuationName   = "(continuation)"
+	// traceNameRunes bounds the raw trace name handed to the pipeline, which
+	// redacts it and then cuts it to its display length.
+	traceNameRunes   = 500
+	syntheticModel   = "<synthetic>"
+	continuationName = "(continuation)"
 )
 
 // recCtx is the trace placement shared by observations of one turn/agent.
@@ -502,7 +503,7 @@ func (p *Parser) closeTool(b block, t time.Time, text string) []event.Record {
 	obs.Output = []event.Part{{Role: "tool", Category: event.CategoryToolOutput, Text: text}}
 	if b.IsError {
 		obs.Level = "ERROR"
-		obs.StatusMessage = firstRunes(text, statusMessageRunes)
+		obs.StatusMessage = text // the pipeline redacts, then cuts it
 	}
 	return []event.Record{p.record(ts.ctx, obs)}
 }
