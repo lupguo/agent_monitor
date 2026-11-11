@@ -31,6 +31,10 @@ const (
 	fileLimitWant = 65536
 )
 
+// shutdownEvent is the IPC event asking the daemon to stop gracefully; sent
+// by `daemon stop|uninstall|install` to reach a hook-spawned daemon.
+const shutdownEvent = "shutdown"
+
 // errAlreadyRunning reports that another daemon holds the state dir.
 var errAlreadyRunning = statedir.ErrLocked
 
@@ -55,17 +59,26 @@ func (d *daemon) match(path string) bool {
 	return false
 }
 
-// runDaemon runs the daemon until ctx is done, then drains the spool for at
-// most drainTimeout. Open turns are not flushed on shutdown: they are rebuilt
-// by replaying the files on the next start.
-func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
+// runDaemon runs the daemon until ctx is done or an IPC "shutdown" arrives,
+// then drains the spool for at most drainTimeout. Open turns are not flushed
+// on shutdown: they are rebuilt by replaying the files on the next start.
+// Another daemon holding the state dir yields errAlreadyRunning, unless
+// waitLock is set (launchd): then it waits for that daemon to exit.
+func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger, waitLock bool) error {
 	if cfg.Langfuse.PublicKey == "" || cfg.Langfuse.SecretKey == "" {
 		return errors.New("langfuse public_key and secret_key must be set (config or LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY)")
 	}
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := statedir.Lock(cfg.StateDir)
+	lock := statedir.Lock
+	if waitLock {
+		lock = func(dir string) (func(), error) { return statedir.LockWait(ctx, dir) }
+	}
+	unlock, err := lock(cfg.StateDir)
+	if errors.Is(err, context.Canceled) {
+		return nil // stopped while waiting for the lock
+	}
 	if err != nil {
 		return err
 	}
@@ -176,6 +189,12 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger) error 
 			}
 			d.poke(p)
 		case s := <-signals:
+			if s.Event == shutdownEvent {
+				log.Info("daemon stopping", "reason", "shutdown request")
+				stopServe()
+				<-serveErr
+				return nil
+			}
 			d.handleSignal(s)
 		case <-tick.C:
 			d.coll.Tick()

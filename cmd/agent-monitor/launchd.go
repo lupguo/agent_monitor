@@ -9,9 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/lupguo/agent_monitor/deploy/launchd"
+	"github.com/lupguo/agent_monitor/internal/adapter"
+	"github.com/lupguo/agent_monitor/internal/ipc"
 )
+
+const shutdownTimeout = 150 * time.Millisecond
 
 const launchdLabel = "com.lupguo.agent-monitor"
 
@@ -62,8 +67,16 @@ var launchctl = func(args ...string) error {
 	return nil
 }
 
+// requestShutdown asks a running daemon to stop (best effort). This reaches
+// a hook-spawned daemon that launchctl does not manage.
+func requestShutdown(socket string) {
+	_ = ipc.Send(socket, adapter.Signal{Event: shutdownEvent}, shutdownTimeout)
+}
+
 // daemonInstall writes the plist and (re)loads it into the user's GUI domain.
-func daemonInstall(configPath, stateDir string) error {
+// A daemon already running outside launchd is asked to stop; the launchd one
+// (--wait-lock) takes over once it has released the state dir.
+func daemonInstall(configPath, stateDir, socket string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -93,6 +106,7 @@ func daemonInstall(configPath, stateDir string) error {
 		return err
 	}
 	_ = launchctl("bootout", guiDomain()+"/"+launchdLabel) // not loaded is fine
+	requestShutdown(socket)
 	if err := launchctl("bootstrap", guiDomain(), p); err != nil {
 		return err
 	}
@@ -100,14 +114,17 @@ func daemonInstall(configPath, stateDir string) error {
 	return nil
 }
 
-// daemonStop unloads the agent, which also stops the daemon.
-func daemonStop() error {
-	return launchctl("bootout", guiDomain()+"/"+launchdLabel)
+// daemonStop unloads the agent, which also stops the daemon, and asks a
+// daemon running outside launchd to stop.
+func daemonStop(socket string) error {
+	err := launchctl("bootout", guiDomain()+"/"+launchdLabel)
+	requestShutdown(socket)
+	return err
 }
 
 // daemonUninstall unloads the agent and removes its plist.
-func daemonUninstall() error {
-	stopErr := daemonStop()
+func daemonUninstall(socket string) error {
+	stopErr := daemonStop(socket)
 	p, err := plistPath()
 	if err != nil {
 		return err

@@ -69,6 +69,9 @@ langfuse:
 ./bin/agent-monitor daemon             # 前台运行（调试用）
 ```
 
+`stop`、`uninstall`、`install` 还会通过 socket 请求正在运行的守护进程（包括 hook 拉起、不归 launchd 管的那个）优雅退出；
+launchd 以 `daemon --wait-lock` 启动，会等前一个进程释放 `daemon.lock` 后再接管，所以改完配置重新 `install` 即可生效。
+
 即使没装 launchd，hook 发现守护进程不在时也会自动拉起一个；两者通过 `~/.agent-monitor/daemon.lock` 保证同一时间只有一个在跑。
 日志在 `~/.agent-monitor/daemon.log`。
 

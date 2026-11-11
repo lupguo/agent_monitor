@@ -16,8 +16,116 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/lupguo/agent_monitor/internal/adapter"
+	"github.com/lupguo/agent_monitor/internal/config"
 	"github.com/lupguo/agent_monitor/internal/ipc"
+	"github.com/lupguo/agent_monitor/internal/statedir"
 )
+
+var discardLog = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// daemonConfig returns a test config with keys and an existing projects dir.
+func daemonConfig(t *testing.T) *config.Config {
+	t.Helper()
+	cfg := testConfig(t)
+	cfg.Langfuse.Host = "http://127.0.0.1:1" // nothing is exported in these tests
+	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "pk", "sk"
+	if err := os.MkdirAll(filepath.Join(cfg.Agents.ClaudeCode.ConfigDirs[0], "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func waitUp(t *testing.T, socket string, done <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ipc.Ping(socket, 100*time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("daemon exited early: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("daemon not up")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitDone(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runDaemon: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("daemon did not stop")
+	}
+}
+
+// TestDaemonShutdownSignal pins R14: an IPC "shutdown" stops the daemon
+// gracefully, as SIGTERM does.
+func TestDaemonShutdownSignal(t *testing.T) {
+	cfg := daemonConfig(t)
+	done := make(chan error, 1)
+	go func() { done <- runDaemon(context.Background(), cfg, discardLog, false) }()
+	waitUp(t, cfg.SocketPath(), done)
+	if err := ipc.Send(cfg.SocketPath(), adapter.Signal{Event: "shutdown"}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, done)
+	if ipc.Ping(cfg.SocketPath(), 100*time.Millisecond) {
+		t.Fatal("socket still answering after shutdown")
+	}
+}
+
+// TestDaemonWaitLock pins R14: with waitLock the daemon waits for the
+// state-dir lock instead of exiting, then runs normally.
+func TestDaemonWaitLock(t *testing.T) {
+	cfg := daemonConfig(t)
+	unlock, err := statedir.Lock(cfg.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- runDaemon(ctx, cfg, discardLog, true) }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("waiting daemon exited while the lock was held: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if ipc.Ping(cfg.SocketPath(), 100*time.Millisecond) {
+		t.Fatal("daemon serving while another holds the lock")
+	}
+	unlock()
+	waitUp(t, cfg.SocketPath(), done)
+	cancel()
+	waitDone(t, done)
+}
+
+// TestDaemonWaitLockCancelled: a daemon still waiting for the lock stops on
+// SIGTERM (ctx) instead of hanging.
+func TestDaemonWaitLockCancelled(t *testing.T) {
+	cfg := daemonConfig(t)
+	unlock, err := statedir.Lock(cfg.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runDaemon(ctx, cfg, discardLog, true) }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiting daemon ignored cancellation")
+	}
+}
 
 // fakeLangfuse records the names of the spans it receives.
 type fakeLangfuse struct {
@@ -70,7 +178,7 @@ func TestDaemonExportsNewTranscript(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runDaemon(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	go func() { done <- runDaemon(ctx, cfg, discardLog, false) }()
 	deadline := time.Now().Add(3 * time.Second)
 	for !ipc.Ping(cfg.SocketPath(), 100*time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -81,7 +189,7 @@ func TestDaemonExportsNewTranscript(t *testing.T) {
 	}
 
 	// A second daemon on the same state dir refuses to start.
-	if err := runDaemon(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil))); err != errAlreadyRunning {
+	if err := runDaemon(context.Background(), cfg, discardLog, false); err != errAlreadyRunning {
 		t.Fatalf("second daemon: %v, want errAlreadyRunning", err)
 	}
 
@@ -131,7 +239,7 @@ func TestDaemonExportsNewTranscript(t *testing.T) {
 func TestDaemonRequiresKeys(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "", ""
-	if err := runDaemon(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+	if err := runDaemon(context.Background(), cfg, discardLog, false); err == nil {
 		t.Fatal("want error without Langfuse keys")
 	}
 }

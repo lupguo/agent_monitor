@@ -20,7 +20,9 @@ var version = "0.1.0-dev"
 const usage = `usage: agent-monitor <command> [flags]
 
 commands:
-  daemon [--config P]              run the daemon in the foreground
+  daemon [--config P] [--wait-lock]
+                                   run the daemon in the foreground; with
+                                   --wait-lock wait for a running one to exit
   daemon install|uninstall|stop    manage the launchd agent
   hook --agent claude-code [--config P]
                                    forward a hook event (reads stdin)
@@ -76,9 +78,13 @@ func hookMain(args []string) {
 	runHook(os.Stdin, cfg, *agent, spawnDaemon(*configPath))
 }
 
-func loadConfig(name string, args []string) (*config.Config, string, []string, error) {
+// loadConfig parses --config plus any flags extra registers, then loads it.
+func loadConfig(name string, args []string, extra ...func(*flag.FlagSet)) (*config.Config, string, []string, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	configPath := fs.String("config", config.DefaultPath(), "config file")
+	for _, f := range extra {
+		f(fs)
+	}
 	if err := fs.Parse(args); err != nil {
 		return nil, "", nil, err
 	}
@@ -91,7 +97,10 @@ func daemonMain(args []string) int {
 	if len(args) > 0 && (args[0] == "install" || args[0] == "uninstall" || args[0] == "stop") {
 		sub, args = args[0], args[1:]
 	}
-	cfg, configPath, rest, err := loadConfig("daemon", args)
+	var waitLock bool
+	cfg, configPath, rest, err := loadConfig("daemon", args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&waitLock, "wait-lock", false, "wait for a running daemon to exit instead of exiting (launchd)")
+	})
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -105,13 +114,13 @@ func daemonMain(args []string) int {
 	}
 	switch sub {
 	case "install":
-		err = daemonInstall(configPath, cfg.StateDir)
+		err = daemonInstall(configPath, cfg.StateDir, cfg.SocketPath())
 	case "uninstall":
-		err = daemonUninstall()
+		err = daemonUninstall(cfg.SocketPath())
 	case "stop":
-		err = daemonStop()
+		err = daemonStop(cfg.SocketPath())
 	default:
-		err = daemonForeground(cfg)
+		err = daemonForeground(cfg, waitLock)
 	}
 	if errors.Is(err, errAlreadyRunning) {
 		fmt.Fprintln(os.Stderr, "agent-monitor:", err)
@@ -124,7 +133,7 @@ func daemonMain(args []string) int {
 	return 0
 }
 
-func daemonForeground(cfg *config.Config) error {
+func daemonForeground(cfg *config.Config, waitLock bool) error {
 	log, closeLog, err := newLogger(cfg.LogPath(), cfg.LogLevel)
 	if err != nil {
 		return err
@@ -133,7 +142,7 @@ func daemonForeground(cfg *config.Config) error {
 	raiseFileLimit(log)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	err = runDaemon(ctx, cfg, log)
+	err = runDaemon(ctx, cfg, log, waitLock)
 	switch {
 	case errors.Is(err, errAlreadyRunning):
 		log.Info("another daemon is running; exiting")
