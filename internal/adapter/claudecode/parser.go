@@ -58,8 +58,8 @@ type Parser struct {
 	skipped int
 	sess    event.Session
 
-	lastTS        time.Time // last entry timestamp seen
-	lastNonAsstTS time.Time // last non-assistant entry timestamp seen
+	lastTS     time.Time // last entry timestamp seen
+	lastUserTS time.Time // last user entry (prompt or tool_result) timestamp seen
 
 	pendingInput []event.Part
 	gen          *genState
@@ -133,8 +133,10 @@ func (p *Parser) Feed(line []byte, now time.Time) []event.Record {
 				out = append(out, p.closeTurn(end)...)
 			}
 		}
-		if !t.IsZero() {
-			p.lastNonAsstTS = t
+		// Only user entries mark when a request is sent: attachments,
+		// file-history deltas etc. are written after the fact.
+		if e.Type == "user" && !t.IsZero() {
+			p.lastUserTS = t
 		}
 	}
 	if !t.IsZero() {
@@ -231,8 +233,8 @@ func (p *Parser) handleAssistant(e *entry, t time.Time) []event.Record {
 	// its tools and text still count.
 	emitted := p.gen == nil && p.emittedGens[m.ID]
 	if p.gen == nil && !emitted {
-		start := p.lastNonAsstTS
-		if start.IsZero() {
+		start := p.lastUserTS
+		if start.IsZero() || (!t.IsZero() && start.After(t)) {
 			start = t
 		}
 		p.gen = &genState{id: m.ID, ctx: p.ctx(), start: start, input: p.pendingInput}

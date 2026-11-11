@@ -388,3 +388,46 @@ func TestContinuationTurn(t *testing.T) {
 		}
 	}
 }
+
+// TestGenerationStart pins R12: a generation starts at the last user entry
+// before it, not at entries written after the fact (attachments etc.), and
+// never after its first line.
+func TestGenerationStart(t *testing.T) {
+	const c = `"sessionId":"s1","cwd":"/tmp/repo","gitBranch":"main"`
+	t.Run("attachment after tool_result", func(t *testing.T) {
+		lines := []string{
+			`{"type":"user","uuid":"u1","promptId":"p1",` + c + `,"timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":"go"}}`,
+			`{"type":"assistant","uuid":"a1",` + c + `,"timestamp":"2026-11-11T10:00:01Z","message":{"id":"msg_a","model":"m","content":[{"type":"tool_use","id":"toolu_a","name":"Read","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}}`,
+			`{"type":"user","uuid":"u2",` + c + `,"timestamp":"2026-11-11T10:00:02Z","toolUseResult":{},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_a","content":"A"}]}}`,
+			`{"type":"attachment","uuid":"at1",` + c + `,"timestamp":"2026-11-11T10:00:05Z","attachment":{"type":"x"}}`,
+			`{"type":"file-history-delta",` + c + `,"timestamp":"2026-11-11T10:00:06Z"}`,
+			`{"type":"assistant","uuid":"a2",` + c + `,"timestamp":"2026-11-11T10:00:03Z","message":{"id":"msg_b","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		}
+		p := openParser(t, mainFixture)
+		var recs []event.Record
+		for _, l := range lines {
+			recs = append(recs, p.Feed([]byte(l), baseNow)...)
+		}
+		recs = append(recs, p.Flush()...)
+		g := byKey(t, recs)["gen:msg_b"].Obs
+		if !g.Start.Equal(ts(t, "10:00:02")) || !g.End.Equal(ts(t, "10:00:03")) {
+			t.Errorf("gen:msg_b times = %v..%v, want 10:00:02..10:00:03", g.Start, g.End)
+		}
+	})
+	t.Run("user entry later than first line", func(t *testing.T) {
+		lines := []string{
+			`{"type":"user","uuid":"u1","promptId":"p1",` + c + `,"timestamp":"2026-11-11T10:00:10Z","message":{"role":"user","content":"go"}}`,
+			`{"type":"assistant","uuid":"a1",` + c + `,"timestamp":"2026-11-11T10:00:08Z","message":{"id":"msg_a","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		}
+		p := openParser(t, mainFixture)
+		var recs []event.Record
+		for _, l := range lines {
+			recs = append(recs, p.Feed([]byte(l), baseNow)...)
+		}
+		recs = append(recs, p.Flush()...)
+		g := byKey(t, recs)["gen:msg_a"].Obs
+		if !g.Start.Equal(ts(t, "10:00:08")) {
+			t.Errorf("gen:msg_a start = %v, want first line 10:00:08", g.Start)
+		}
+	})
+}
