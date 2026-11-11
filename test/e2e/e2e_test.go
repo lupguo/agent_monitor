@@ -121,7 +121,7 @@ func checkHealth(host string) error {
 }
 
 // copyFixture copies the Task 2 fixture tree to dst, renaming session s1 to id
-// in file names and content.
+// in file names and content, and dates the files 2h back.
 func copyFixture(t *testing.T, dst, id string) {
 	t.Helper()
 	err := filepath.WalkDir(fixtureDir, func(p string, d os.DirEntry, err error) error {
@@ -146,7 +146,13 @@ func copyFixture(t *testing.T, dst, id string) {
 			return err
 		}
 		b = bytes.ReplaceAll(b, []byte(`"sessionId":"`+fixtureSession+`"`), []byte(`"sessionId":"`+id+`"`))
-		return os.WriteFile(target, b, 0o644)
+		if err := os.WriteFile(target, b, 0o644); err != nil {
+			return err
+		}
+		// A finished session: import does not flush files touched within
+		// daemon.idle_flush, which may still be live.
+		old := time.Now().Add(-2 * time.Hour)
+		return os.Chtimes(target, old, old)
 	})
 	if err != nil {
 		t.Fatal(err)

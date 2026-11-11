@@ -32,8 +32,8 @@ export:
   timeout: 10s
   max_spool: 100000
 daemon:
-  idle_flush: 60m
-  startup_lookback: 24h
+  idle_flush: 60m        # import: files touched more recently are treated as live (not flushed)
+  startup_lookback: 24h  # scan window at start; also closes a file's open turn after this much idle
   rescan_interval: 10s
 state_dir: ~/.agent-monitor
 log_level: info
