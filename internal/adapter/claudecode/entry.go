@@ -73,6 +73,7 @@ var knownTypes = map[string]bool{
 	"last-prompt": true, "file-history-snapshot": true, "file-history-delta": true,
 	"queue-operation": true, "atis-latch": true, "api-request": true,
 	"api-request-shape": true, "api-request-blob": true,
+	"permission-mode": true, "cost-state": true,
 }
 
 // blocks decodes content as a block list; a JSON string yields nil, false.

@@ -8,10 +8,6 @@ import (
 	"github.com/lupguo/agent_monitor/internal/event"
 )
 
-// GenerationSettle is how long a generation must be idle (no Feed calls)
-// before Tick emits it.
-const GenerationSettle = 1500 * time.Millisecond
-
 // Signal is a parsed hook notification.
 type Signal struct {
 	Agent, Event, SessionID, TranscriptPath, AgentTranscriptPath, Cwd, Reason string
@@ -21,7 +17,8 @@ type Signal struct {
 type Parser interface {
 	// Feed parses one complete line; now is the wall-clock time of the read.
 	Feed(line []byte, now time.Time) []event.Record
-	// Tick emits generations idle for at least GenerationSettle.
+	// Tick is reserved for time-based emission. It never finalizes
+	// generations: lines of one message may be minutes apart.
 	Tick(now time.Time) []event.Record
 	// Flush emits everything still pending: the open generation, incomplete
 	// tools and the open root.

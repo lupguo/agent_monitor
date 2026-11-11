@@ -205,7 +205,7 @@ func TestMainTurn(t *testing.T) {
 	}
 }
 
-func TestGenerationSettlesOnTick(t *testing.T) {
+func TestGenerationFinalizesOnNextMessage(t *testing.T) {
 	lines := readLines(t, mainFixture)
 	p := openParser(t, mainFixture)
 	t0 := baseNow
@@ -214,16 +214,73 @@ func TestGenerationSettlesOnTick(t *testing.T) {
 			t.Fatalf("unexpected records while feeding: %v", keys(recs))
 		}
 	}
-	if recs := p.Tick(t0.Add(time.Second)); len(recs) != 0 {
-		t.Fatalf("Tick(+1s) = %v, want none", keys(recs))
+	if recs := p.Tick(t0.Add(10 * time.Second)); len(recs) != 0 {
+		t.Fatalf("Tick(+10s) = %v, want none", keys(recs))
 	}
-	recs := p.Tick(t0.Add(2 * time.Second))
-	if got := keys(recs); !reflect.DeepEqual(got, []string{"gen:msg_1"}) {
-		t.Fatalf("Tick(+2s) = %v, want [gen:msg_1]", got)
-	}
-	recs = p.Feed(lines[3], t0.Add(3*time.Second))
+	recs := p.Feed(lines[3], t0.Add(11*time.Second))
 	if got := keys(recs); !reflect.DeepEqual(got, []string{"tool:toolu_1"}) {
 		t.Fatalf("feed line 4 = %v, want [tool:toolu_1]", got)
+	}
+	recs = p.Feed(lines[4], t0.Add(12*time.Second))
+	if got := keys(recs); !reflect.DeepEqual(got, []string{"gen:msg_1"}) {
+		t.Fatalf("feed line 5 = %v, want [gen:msg_1]", got)
+	}
+	g := recs[0].Obs
+	wantOut := []event.Part{
+		{Role: "assistant", Category: event.CategoryThinking, Text: "think"},
+		{Role: "assistant", Category: event.CategoryToolInput, Text: `Bash {"command":"ls"}`},
+	}
+	if !reflect.DeepEqual(g.Output, wantOut) {
+		t.Errorf("gen output = %+v", g.Output)
+	}
+	if g.Usage["output"] != 20 || g.Usage["total"] != 180 {
+		t.Errorf("gen usage = %v, want line 3 usage", g.Usage)
+	}
+}
+
+func TestInterleavedToolResult(t *testing.T) {
+	const c = `"sessionId":"s1","cwd":"/tmp/repo","gitBranch":"main"`
+	lines := []string{
+		`{"type":"user","uuid":"u1","promptId":"p1",` + c + `,"timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant",` + c + `,"timestamp":"2026-11-11T10:00:01Z","message":{"id":"msg_p","model":"m","content":[{"type":"tool_use","id":"toolu_a","name":"Read","input":{"f":"a"}}],"usage":{"input_tokens":1,"output_tokens":3}}}`,
+		`{"type":"user",` + c + `,"timestamp":"2026-11-11T10:00:02Z","toolUseResult":{},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_a","content":"A"}]}}`,
+		`{"type":"assistant",` + c + `,"timestamp":"2026-11-11T10:00:03Z","message":{"id":"msg_p","model":"m","content":[{"type":"tool_use","id":"toolu_b","name":"Read","input":{"f":"b"}}],"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":9}}}`,
+		`{"type":"user",` + c + `,"timestamp":"2026-11-11T10:00:04Z","toolUseResult":{},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_b","content":"B"}]}}`,
+		`{"type":"assistant",` + c + `,"timestamp":"2026-11-11T10:00:05Z","message":{"id":"msg_q","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}}`,
+	}
+	p := openParser(t, mainFixture)
+	var recs []event.Record
+	for _, l := range lines {
+		recs = append(recs, p.Feed([]byte(l), baseNow)...)
+	}
+	recs = append(recs, p.Flush()...)
+	m := byKey(t, recs)
+
+	gp, ok := m["gen:msg_p"]
+	if !ok {
+		t.Fatalf("missing gen:msg_p in %v", keys(recs))
+	}
+	wantOut := []event.Part{
+		{Role: "assistant", Category: event.CategoryToolInput, Text: `Read {"f":"a"}`},
+		{Role: "assistant", Category: event.CategoryToolInput, Text: `Read {"f":"b"}`},
+	}
+	if !reflect.DeepEqual(gp.Obs.Output, wantOut) {
+		t.Errorf("gen:msg_p output = %+v", gp.Obs.Output)
+	}
+	if gp.Obs.Usage["output"] != 9 {
+		t.Errorf("gen:msg_p usage = %v, want last line's", gp.Obs.Usage)
+	}
+	wantIn := []event.Part{
+		{Role: "tool", Category: event.CategoryToolOutput, Text: "[Read] A"},
+		{Role: "tool", Category: event.CategoryToolOutput, Text: "[Read] B"},
+	}
+	if got := m["gen:msg_q"].Obs.Input; !reflect.DeepEqual(got, wantIn) {
+		t.Errorf("gen:msg_q input = %+v", got)
+	}
+	for _, k := range []string{"tool:toolu_a", "tool:toolu_b", "turn:p1"} {
+		if _, ok := m[k]; !ok {
+			t.Errorf("missing %q in %v", k, keys(recs))
+		}
 	}
 }
 

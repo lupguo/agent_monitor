@@ -57,7 +57,6 @@ type Parser struct {
 	skipped int
 	sess    event.Session
 
-	lastFeed      time.Time // wall clock of the last Feed
 	lastTS        time.Time // last entry timestamp seen
 	lastNonAsstTS time.Time // last non-assistant entry timestamp seen
 
@@ -95,7 +94,6 @@ func newParser(agentID string) *Parser {
 func (p *Parser) Skipped() int { return p.skipped }
 
 func (p *Parser) Feed(line []byte, now time.Time) []event.Record {
-	p.lastFeed = now
 	var e entry
 	if err := json.Unmarshal(line, &e); err != nil {
 		p.skipped++
@@ -115,7 +113,9 @@ func (p *Parser) Feed(line []byte, now time.Time) []event.Record {
 	if e.Type == "assistant" {
 		out = p.handleAssistant(&e, t)
 	} else {
-		out = p.finalizeGen()
+		// Non-assistant entries never finalize the open generation: tool
+		// results of parallel tool calls are written between lines of one
+		// message. They feed the next generation's input instead.
 		switch e.Type {
 		case "user":
 			out = append(out, p.handleUser(&e, t)...)
@@ -128,6 +128,7 @@ func (p *Parser) Feed(line []byte, now time.Time) []event.Record {
 				if end.IsZero() {
 					end = p.lastTS
 				}
+				out = append(out, p.finalizeGen()...)
 				out = append(out, p.closeTurn(end)...)
 			}
 		}
@@ -141,12 +142,8 @@ func (p *Parser) Feed(line []byte, now time.Time) []event.Record {
 	return out
 }
 
-func (p *Parser) Tick(now time.Time) []event.Record {
-	if p.gen != nil && now.Sub(p.lastFeed) >= adapter.GenerationSettle {
-		return p.finalizeGen()
-	}
-	return nil
-}
+// Tick does not finalize generations; it is reserved for time-based emission.
+func (p *Parser) Tick(now time.Time) []event.Record { return nil }
 
 func (p *Parser) Flush() []event.Record {
 	out := p.finalizeGen()
@@ -228,10 +225,10 @@ func (p *Parser) handleAssistant(e *entry, t time.Time) []event.Record {
 	if p.gen != nil && p.gen.id != m.ID {
 		out = p.finalizeGen()
 	}
-	// A line for a generation that already settled cannot be re-emitted; its
-	// tools and text still count.
-	settled := p.gen == nil && p.emittedGens[m.ID]
-	if p.gen == nil && !settled {
+	// A line for a generation that was already emitted cannot be re-emitted;
+	// its tools and text still count.
+	emitted := p.gen == nil && p.emittedGens[m.ID]
+	if p.gen == nil && !emitted {
 		start := p.lastNonAsstTS
 		if start.IsZero() {
 			start = t
@@ -377,7 +374,8 @@ func (p *Parser) handleUser(e *entry, t time.Time) []event.Record {
 	}
 
 	if p.agentID == "" && isTurnStart(e, isList, hasResult) {
-		out := p.closeTurn(p.lastTS)
+		out := p.finalizeGen()
+		out = append(out, p.closeTurn(p.lastTS)...)
 		p.startTurn(e, t, contentText(m.Content))
 		return out
 	}
