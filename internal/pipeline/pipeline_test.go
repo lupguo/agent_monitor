@@ -50,23 +50,47 @@ func TestRedactBuiltin(t *testing.T) {
 }
 
 func TestRedactBeforeTruncate(t *testing.T) {
+	const key = "AKIAABCDEFGHIJKLMNOP"
 	cfg := &config.Config{Redact: config.Redact{Enabled: true}, Truncate: config.Truncate{ToolOutput: 30}}
 	p, err := New(cfg, func(string) string { return "r" }, "u")
 	if err != nil {
 		t.Fatal(err)
 	}
-	txt := strings.Repeat("a", 20) + "AKIAABCDEFGHIJKLMNOP" + strings.Repeat("b", 20)
-	in := []event.Record{{Obs: event.Observation{Output: []event.Part{{Category: event.CategoryToolOutput, Text: txt}}}}}
-	out := p.Process(in)
-	got := out[0].Obs.Output[0].Text
-	if strings.Contains(got, "AKIA") || !strings.Contains(got, "…[truncated") {
-		t.Fatalf("got %q", got)
+	cases := []struct {
+		name, text string
+		must       []string // substrings that must appear
+		mustNot    []string // substrings (key fragments) that must not appear
+	}{
+		// key straddles the head cut (head = 20 runes)
+		{"head-straddle", strings.Repeat("a", 15) + key + strings.Repeat("b", 30),
+			[]string{"…[truncated"}, []string{"AKIA", "ABCDE"}},
+		// marker lands inside the kept head
+		{"marker-in-head", strings.Repeat("a", 5) + key + strings.Repeat("b", 30),
+			[]string{"…[truncated", "[REDACTED:"}, []string{"AKIA", "ABCDE"}},
+		// key straddles the tail start (tail = last 10 runes); marker ends in tail
+		{"tail-straddle", strings.Repeat("a", 30) + key,
+			[]string{"…[truncated", "_key]"}, []string{"KLMNOP", "HIJK"}},
 	}
-	if out[0].Obs.Metadata["truncated_tool_output"] == "" {
-		t.Error("missing truncated metadata")
-	}
-	if in[0].Obs.Metadata != nil || in[0].Obs.Output[0].Text != txt {
-		t.Error("input mutated")
+	for _, c := range cases {
+		in := []event.Record{{Obs: event.Observation{Output: []event.Part{{Category: event.CategoryToolOutput, Text: c.text}}}}}
+		out := p.Process(in)
+		got := out[0].Obs.Output[0].Text
+		for _, m := range c.must {
+			if !strings.Contains(got, m) {
+				t.Errorf("%s: %q missing %q", c.name, got, m)
+			}
+		}
+		for _, m := range c.mustNot {
+			if strings.Contains(got, m) {
+				t.Errorf("%s: %q leaks %q", c.name, got, m)
+			}
+		}
+		if out[0].Obs.Metadata["truncated_tool_output"] == "" {
+			t.Errorf("%s: missing truncated metadata", c.name)
+		}
+		if in[0].Obs.Metadata != nil || in[0].Obs.Output[0].Text != c.text {
+			t.Errorf("%s: input mutated", c.name)
+		}
 	}
 }
 
