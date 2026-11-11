@@ -12,7 +12,7 @@
 ## 2. 目标 / 非目标 / 反目标
 
 **目标**
-- 实时：会话进行中，Langfuse 里按"步"（每次模型回复、每次工具开始/结束）动态出现数据，延迟约 1 秒级。
+- 实时：会话进行中，Langfuse 里按"步"动态出现数据：每次模型回复、每次工具调用在**完成时**出现，延迟约 1 秒级；一轮的根 span 在该轮结束时出现（OTLP 的 span 只能在结束后发送一次，见 4.2）。
 - 完整的层级：Session → 每轮 Trace → Generation（模型调用）/ Span（工具、子 Agent、Skill、MCP），子 Agent 嵌套在父级 Task 工具调用之下。
 - 可度量：模型、各类 token（input / output / cache_read / cache_creation / thinking）、耗时、上下文规模。
 - 可聚合：按仓库、会话、用户、Agent 类型、模型筛选和对比。
@@ -36,7 +36,7 @@
 - 语言：Go（采集器、守护进程、上报、导入工具全部用 Go）。本机 go1.26.1。
 - 运行环境：macOS（开发者本机）。
 - 使用者：第一版只给开发者本人在自己的 Mac 上使用，本地编译、手写配置、本地安装插件；暂不考虑分发和多人发放 Key（实现者的决定）。
-- Langfuse 版本：CVM 上是 docker 部署的 Langfuse v3（`langfuse/langfuse-worker:3`），允许升级到最新稳定版。以最新稳定版 v3 为目标，可以使用 `environment`、自定义 `usageDetails` 键、按 ID upsert observation 等能力；本地 colima 环境使用同一版本。
+- Langfuse 版本：CVM 上是 docker 部署的 Langfuse v3（`langfuse/langfuse-worker:3`），允许升级到最新稳定版，即 **v4**。v4 中旧的 `POST /api/public/ingestion` 已弃用：默认的 `events_only` 模式下，trace 和 observation 事件会被拒绝。**因此唯一写入通道是 OTLP/HTTP**（`/api/public/otel/v1/traces`，Basic Auth，并带 header `x-langfuse-ingestion-version: 4`）。OTLP 在 v3 上同样可用，所以 CVM 升级不阻塞开发。本地 colima 环境使用 v4。
 - Langfuse：正式环境是局域网 CVM 上已经在跑的自建实例；开发验证在 Mac 上用 colima + docker compose 起一套本地 Langfuse。
 - Claude Code 配置目录不止一个：本机同时存在 `~/.claude` 和 `~/.tclaude`（通过 `CLAUDE_CONFIG_DIR` 切换），必须支持多个根目录。
 - 多个 Agent 项目共用这台 Langfuse 服务。
@@ -54,7 +54,7 @@
    (快速返回，                        ├─ adapters/claudecode：解析 → 统一事件
     只投递信号/元数据)                ├─ pipeline：脱敏、截断、确定性 ID
                                      ├─ spool：本地持久化队列（失败重试）
-                                     └─ sink/langfuse：批量 POST /api/public/ingestion
+                                     └─ sink/langfuse：OTLP/HTTP 批量导出 span
                                                    │
  agent-monitor import ─(同一套解析与上报)──────────┘
 ```
@@ -75,11 +75,11 @@
 | Agent 类型 | tag `agent:claude-code`（以后 `agent:codex`） |
 | 代码仓库 | tag `repo:<name>`，`metadata.repo / cwd / git_branch`；不为每个仓库单独建 Project |
 | Claude Code 会话 | Session，`sessionId` = Claude 的 session_id |
-| 一轮（用户提问 → 本轮结束） | Trace；name 包含仓库名；input = 用户提示词（截断后），output = 本轮最后的助手文本 |
-| 模型调用 | Generation：`model`、`usageDetails`（input、output、cache_read_input_tokens、cache_creation_input_tokens、thinking），起止时间 |
-| 工具调用 | Span（从 tool_use 开始到 tool_result 结束），input/output 截断，错误时 level=ERROR |
+| 一轮（用户提问 → 本轮结束） | 一个 OTel trace。根 span 的 `langfuse.observation.type=agent`，名为 `turn`；trace name `langfuse.trace.name` = `<repo>: <提示词前 60 字>`；根 span 的 input = 用户提示词（截断后），output = 本轮最后的助手文本（v4 中 trace 的 input/output 取自根 observation） |
+| 模型调用 | `type=generation`：`langfuse.observation.model.name`、`langfuse.observation.usage_details`（JSON：input、output、cache_read_input_tokens、cache_creation_input_tokens，以及有值时的 thinking），起止时间 |
+| 工具调用 | `type=tool`，时间从 tool_use 到 tool_result，input/output 截断，错误时 `langfuse.observation.level=ERROR` |
 | Skill / MCP | **独立的 Span，名称稳定**，以支持逐次调用的对比（耗时、错误率、token）：MCP 工具调用的 Span 名为 `mcp:<server>/<tool>`；Skill 调用的 Span 名为 `skill:<name>`；普通工具名为 `tool:<ToolName>`。受 Skill / MCP 影响的 Generation 在 metadata 中带 `skill` / `mcp_server`（来自 `attributionSkill` / `attributionMcpServer`）。另外在 Trace 上加 tag `skill:<name>`、`mcp:<server>`，用来筛选轮次。（实现者的决定：命名一旦确定，后续改动就要重新导入，所以第一版就要固定下来） |
-| 子 Agent | Span，挂在父级 Task/Agent 工具调用之下，内部再嵌套自己的 Generation / 工具 Span；关联方式是 `subagents/*.meta.json` 中的 `toolUseId` |
+| 子 Agent | `type=agent`，挂在父级 Task/Agent 工具调用之下，内部再嵌套自己的 Generation / 工具 Span；关联方式是 `subagents/*.meta.json` 中的 `toolUseId` |
 | 用户 | `userId` = git email（取不到时用系统用户名） |
 | 环境 | `environment` = `dev`（colima 本地）/ `prod`（CVM） |
 
@@ -87,7 +87,9 @@
 
 **usage 去重**：同一次 API 回复在 transcript 中会被拆成多行（多个 content block，`message.id` 相同），按 `message.id` 合并成一个 Generation，usage 只计一次。
 
-**确定性 ID**：trace / observation 的 ID 由 `agent + session_id + 源 uuid / message.id / tool_use_id` 哈希生成。Langfuse ingestion 按 ID 做 upsert，所以实时上报、重启补读、离线导入都是幂等的。工具 Span 先在 tool_use 时创建（只有开始时间），tool_result 到达后再用同一个 ID 补上结束时间和输出。
+**trace 级属性要复制到每个 span**（Langfuse 的筛选和聚合要求如此）：`langfuse.session.id`、`langfuse.user.id`、`langfuse.trace.tags`、`langfuse.trace.name`、`langfuse.environment`、`langfuse.trace.metadata.repo/cwd/git_branch`。
+
+**确定性 ID 与去重**：trace ID（16 字节）和 span ID（8 字节）由 `agent + session_id + 源 uuid / message.id / tool_use_id` 哈希生成，所以子 span 在根 span 发出之前就能引用它作为父级。OTLP 的 span **只能在结束后发送一次**，重复发送会在 Langfuse 中产生重复数据，所以本地持久化一份"已导出 span ID"台账：实时上报、重启补读、离线导入发送前都先查台账，已经发过的跳过。工具 span 在 tool_result 到达后才发出；如果会话中断导致始终没有结果，会话结束（或空闲超时）时以 level=WARNING、status `incomplete` 补发。
 
 ### 4.3 内容裁剪与脱敏（可配置）
 
@@ -99,13 +101,13 @@
 
 ### 4.4 可靠性
 
-- 守护进程把待上报事件先写入本地 spool，然后批量发送（按条数 / 时间刷新），失败时指数退避重试；Langfuse 长时间不可达时 spool 设置上限，超出后丢弃最旧的数据并记日志。
+- 守护进程把待上报的 span 先写入本地 spool，然后批量发送（按条数 / 时间刷新），失败时指数退避重试；Langfuse 长时间不可达时 spool 设置上限，超出后丢弃最旧的数据并记日志。
 - 每个 transcript 的读取位置持久化，重启后从断点继续读。
 - 守护进程由 launchd 管理（提供 `agent-monitor daemon install/uninstall`），同时 SessionStart Hook 也会兜底拉起。
 
 ### 4.5 离线导入
 
-`agent-monitor import [--config-dir ...] [--since ...] [--repo ...] [--session ...] [--dry-run]`：扫描历史 JSONL，复用同一套适配器、处理流水线和上报模块，批量上报。因为 ID 是确定性的，与实时上报重叠的部分只会被 upsert，不会重复。
+`agent-monitor import [--config-dir ...] [--since ...] [--repo ...] [--session ...] [--dry-run]`：扫描历史 JSONL，复用同一套适配器、处理流水线和上报模块，批量上报。通过共享的"已导出 span"台账跳过已经实时上报过的 span，不会产生重复；`--force` 可以忽略台账（会产生重复数据，需要用户自己承担）。
 
 ### 4.6 目录布局（为多 Agent 预留）
 
@@ -121,7 +123,7 @@ agent_monitor/
 │   │   └── codex/            # 预留（第一版只有接口桩）
 │   ├── pipeline/             # 轮次组装、ID 生成、截断、脱敏
 │   ├── sink/
-│   │   └── langfuse/         # Langfuse ingestion 客户端（批量、重试）
+│   │   └── langfuse/         # Langfuse OTLP/HTTP 导出器（批量、重试）
 │   ├── spool/                # 本地持久化队列 + 读取位置存储
 │   ├── watcher/              # fsnotify 多根目录监听
 │   └── config/
@@ -151,7 +153,7 @@ Langfuse host / public key / secret key / environment；监听的配置根目录
 
 ## 6. 留给实现者决定
 
-- Langfuse 接入协议：倾向于用公开 ingestion API（`POST /api/public/ingestion`，Basic Auth，支持 upsert），而不是 OTel。原因是更容易精确控制层级、usage 字段和 upsert 行为，且对 Langfuse 版本要求低。实现前请先确认 ingestion 的单批大小限制。
+- OTLP 编码用 HTTP/protobuf（`go.opentelemetry.io/proto/otlp`），直接构造 span，以便完全控制 ID、时间和父子关系；不使用 OTel SDK 的 tracer（实现者的决定）。
 - spool 和读取位置的存储方式（bbolt / SQLite / 文件）、unix socket 协议细节。
 - 轮次边界的判定方式（真实用户消息 vs 工具结果 / isMeta 消息 / 压缩摘要），以及 `/compact` 和会话 resume 在 Langfuse 中的表现方式。
 - 仓库名推导：优先取 git remote，其次取 git 根目录名，最后取 cwd 目录名；worktree 归到所属仓库。
