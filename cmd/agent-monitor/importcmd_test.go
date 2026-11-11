@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lupguo/agent_monitor/internal/config"
+	"github.com/lupguo/agent_monitor/internal/statedir"
 	"github.com/lupguo/agent_monitor/internal/store"
 )
 
@@ -127,7 +128,7 @@ func TestImportSessionFilter(t *testing.T) {
 
 func TestImportHeldLockDoesNotDrain(t *testing.T) {
 	cfg, fake := importFixture(t)
-	unlock, err := lockStateDir(cfg.StateDir) // simulates a daemon that is up but not yet answering
+	unlock, err := statedir.Lock(cfg.StateDir) // simulates a daemon that is up but not yet answering
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/lupguo/agent_monitor/internal/adapter"
-	"github.com/lupguo/agent_monitor/internal/adapter/claudecode"
+	"github.com/lupguo/agent_monitor/internal/agents"
 	"github.com/lupguo/agent_monitor/internal/collector"
 	"github.com/lupguo/agent_monitor/internal/config"
 	"github.com/lupguo/agent_monitor/internal/event"
@@ -21,6 +21,7 @@ import (
 	"github.com/lupguo/agent_monitor/internal/repo"
 	"github.com/lupguo/agent_monitor/internal/sender"
 	"github.com/lupguo/agent_monitor/internal/sink/langfuse"
+	"github.com/lupguo/agent_monitor/internal/statedir"
 	"github.com/lupguo/agent_monitor/internal/store"
 )
 
@@ -31,16 +32,7 @@ const (
 )
 
 // errAlreadyRunning reports that another daemon holds the state dir.
-var errAlreadyRunning = errors.New("daemon already running")
-
-// enabledAdapters returns the adapters enabled in cfg.
-func enabledAdapters(cfg *config.Config) []adapter.Adapter {
-	var out []adapter.Adapter
-	if cfg.Agents.ClaudeCode.Enabled {
-		out = append(out, claudecode.New(cfg.Agents.ClaudeCode.ConfigDirs))
-	}
-	return out
-}
+var errAlreadyRunning = statedir.ErrLocked
 
 // daemon is the running state of `agent-monitor daemon`. The run loop is the
 // only goroutine touching coll and watcher roots.
@@ -73,7 +65,7 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger) error 
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockStateDir(cfg.StateDir)
+	unlock, err := statedir.Lock(cfg.StateDir)
 	if err != nil {
 		return err
 	}
@@ -89,7 +81,7 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger) error 
 		return fmt.Errorf("pipeline: %w", err)
 	}
 
-	d := &daemon{cfg: cfg, log: log, adapters: enabledAdapters(cfg)}
+	d := &daemon{cfg: cfg, log: log, adapters: agents.Enabled(cfg)}
 	d.snd = &sender.Sender{
 		Store:     st,
 		Exporter:  langfuse.NewClient(cfg.Langfuse.Host, cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey, cfg.Export.Timeout),
@@ -242,23 +234,6 @@ func (d *daemon) ensureWatched(transcript string) {
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// lockStateDir takes an exclusive lock on <stateDir>/daemon.lock so that two
-// daemons (e.g. launchd plus a hook spawn) never run on the same state.
-func lockStateDir(stateDir string) (func(), error) {
-	f, err := os.OpenFile(filepath.Join(stateDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errAlreadyRunning
-		}
-		return nil, fmt.Errorf("lock state dir: %w", err)
-	}
-	return func() { f.Close() }, nil
 }
 
 // raiseFileLimit lifts the soft RLIMIT_NOFILE to min(hard, 65536): on macOS

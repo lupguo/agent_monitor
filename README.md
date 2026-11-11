@@ -1,0 +1,161 @@
+# agent-monitor
+
+agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude Code 的执行过程实时上报到 [Langfuse](https://langfuse.com)：
+每一轮对话、每次模型调用（Generation，含 token 用量）、每个工具 / Skill / MCP 调用、每个子 Agent 都会变成 Langfuse 里的一个观测，
+方便按仓库、会话、模型、工具做回放和统计。
+
+- **不改 Claude Code**：数据只来自 `~/.claude/projects/**.jsonl` 等 transcript 文件和 hook 的 stdin。
+- **对 CLI 零影响**：hook 永远退出码 0、不输出任何内容、300 ms 内返回；守护进程挂了或 Langfuse 不可用都不影响 Claude Code。
+- **不丢不重**：先写本地 SQLite 队列（`~/.agent-monitor/state.db`），用“已导出 span”台账去重，Langfuse 恢复后自动补发。
+- **只走 OTLP**：`POST {host}/api/public/otel/v1/traces`，兼容 Langfuse v3 / v4。
+- **默认脱敏 + 截断**：prompt、输出、工具输入输出先脱敏再按字符数截断（可在配置中调整）。
+
+## 组成
+
+| 路径 | 说明 |
+| --- | --- |
+| `cmd/agent-monitor` | 唯一的二进制：`daemon` / `hook` / `import` / `status` / `version` |
+| `plugins/claude-code` | Claude Code 插件：注册 hook，调用 `bin/agent-monitor hook --agent claude-code` |
+| `.claude-plugin/marketplace.json` | 本仓库即一个插件市场，用于安装上面的插件 |
+| `configs/agent-monitor.example.yaml` | 配置样例 |
+| `deploy/langfuse-dev` | 本地 Langfuse v4（docker compose），见其 README |
+| `deploy/launchd` | macOS launchd 守护进程模板 |
+
+## 安装
+
+以下命令都在仓库根目录执行。
+
+### 1. 构建
+
+```bash
+make build plugin
+```
+
+`make build` 生成 `bin/agent-monitor`；`make plugin` 再把它复制到 `plugins/claude-code/bin/agent-monitor`（插件 hook 调用的就是这个文件）。
+以后更新代码，重新执行 `make build plugin` 即可。
+
+### 2. 配置
+
+```bash
+mkdir -p ~/.agent-monitor
+cp configs/agent-monitor.example.yaml ~/.agent-monitor/config.yaml
+```
+
+至少填好 `langfuse.public_key` / `langfuse.secret_key`（也可以用环境变量 `LANGFUSE_HOST`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` 覆盖）。
+使用本地 Langfuse（`deploy/langfuse-dev`）时：
+
+```yaml
+langfuse:
+  host: http://localhost:3000
+  public_key: pk-lf-agentmonitor-dev
+  secret_key: sk-lf-agentmonitor-dev
+  environment: dev
+```
+
+`agents.claude_code.config_dirs` 列出你在用的所有 Claude Code 配置目录，默认 `[~/.claude, ~/.tclaude]`。
+
+### 3. 安装守护进程（launchd）
+
+```bash
+./bin/agent-monitor daemon install
+```
+
+会写入 `~/Library/LaunchAgents/com.lupguo.agent-monitor.plist` 并加载，登录后自动启动。plist 记录的是执行 install 时这个二进制的绝对路径，
+所以请用仓库里的 `./bin/agent-monitor`（或你放到固定位置的副本）来执行。其他子命令：
+
+```bash
+./bin/agent-monitor daemon stop        # 停止（卸载 launchd 任务，保留 plist）
+./bin/agent-monitor daemon uninstall   # 停止并删除 plist
+./bin/agent-monitor daemon             # 前台运行（调试用）
+```
+
+即使没装 launchd，hook 发现守护进程不在时也会自动拉起一个；两者通过 `~/.agent-monitor/daemon.lock` 保证同一时间只有一个在跑。
+日志在 `~/.agent-monitor/daemon.log`。
+
+### 4. 安装 Claude Code 插件
+
+插件要在**每个**用到的 Claude Code 配置目录里各装一次（例如 `~/.claude` 和 `~/.tclaude`）。在 Claude Code 会话中：
+
+```text
+/plugin marketplace add /path/to/agent_monitor
+/plugin install agent-monitor@agent-monitor
+```
+
+或在 shell 中（`CLAUDE_CONFIG_DIR` 指定配置目录）：
+
+```bash
+claude plugin marketplace add "$PWD"
+claude plugin install agent-monitor@agent-monitor
+CLAUDE_CONFIG_DIR=~/.tclaude claude plugin marketplace add "$PWD"
+CLAUDE_CONFIG_DIR=~/.tclaude claude plugin install agent-monitor@agent-monitor
+```
+
+插件在 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`、`SubagentStop`、`SessionEnd` 上调用
+`agent-monitor hook`，只负责“通知守护进程立即读取 transcript”，真正的数据仍来自 transcript 文件。
+从本地路径添加的市场，插件直接从仓库目录加载，`make plugin` 后新会话（或 `/reload-plugins`）即生效。
+注意：插件的 `bin/` 会被加入 Bash 工具的 `PATH`，所以会话里也能直接执行 `agent-monitor status`。
+
+## 使用
+
+### 查看状态
+
+```bash
+./bin/agent-monitor status
+```
+
+输出 `daemon: running|stopped`、`queued`（待上传 span 数）、`exported`（已上传 span 数）以及配置和状态目录。
+正常情况下一轮对话结束后几秒内 `queued` 回到 `0`。
+
+### 导入历史会话
+
+```bash
+./bin/agent-monitor import --dry-run                    # 只统计，不上传
+./bin/agent-monitor import --since 2026-11-01           # 只导入该日期之后修改过的文件
+./bin/agent-monitor import --repo agent_monitor         # 只导入某个仓库
+./bin/agent-monitor import --session <session-id>       # 只导入某个会话
+./bin/agent-monitor import --config-dir ~/.tclaude      # 指定配置目录（可重复）
+```
+
+已经上传过的 span 会被台账跳过，重复执行 import 是安全的；`--force` 会强制重传（Langfuse 中可能出现重复）。
+守护进程在运行时 import 只负责入队，由守护进程上传；否则 import 自己上传并显示进度。
+
+### 指向 CVM 上的 Langfuse
+
+修改 `~/.agent-monitor/config.yaml`：
+
+```yaml
+langfuse:
+  host: https://langfuse.example.com     # CVM 上 Langfuse 的地址
+  public_key: pk-lf-...
+  secret_key: sk-lf-...
+  environment: prod
+```
+
+然后重启守护进程：`./bin/agent-monitor daemon install`（会先卸载再加载）。CVM 升级到 v4 的注意事项见
+[deploy/langfuse-dev/README.md](deploy/langfuse-dev/README.md)。
+
+## 在 Langfuse 中查看
+
+- **一轮对话 = 一个 trace**：根观测名为 `turn`，trace 名形如 `<repo>: <prompt 开头>`；下面挂着 Generation（以模型名命名，如
+  `claude-opus-5-5`）、`tool:<工具名>`、`skill:<skill>`、`mcp:<server>/<tool>`、`agent:<子 Agent 类型>`。
+- **按仓库过滤**：在 Traces / Observations 里按 tag `repo:<仓库名>` 过滤；所有观测都带 `agent:claude-code`，
+  turn 根观测额外带本轮出现过的 `model:<m>`、`skill:<s>`、`mcp:<server>`。
+- **Sessions 视图**：同一个 Claude Code 会话（session id）的所有轮次聚合在一起，适合按时间顺序回放。
+- **Environment**：用配置里的 `environment`（如 `dev` / `prod`）区分来源。
+- **用户**：`user_id` 为空时取 `git config --global user.email`，再退回 `$USER`。
+
+## 开发
+
+```bash
+make test     # 单元测试
+make e2e      # 端到端：需先启动 deploy/langfuse-dev，把测试夹具导入真实 Langfuse 再读回校验
+```
+
+`make e2e` 可用环境变量 `AM_E2E_HOST`（默认 `http://localhost:3000`）、`AM_E2E_PUBLIC_KEY`、`AM_E2E_SECRET_KEY` 指向其他实例。
+
+## 验收步骤（手动）
+
+1. 启动本地 Langfuse（见 `deploy/langfuse-dev/README.md`），按上文完成配置、`daemon install` 和插件安装。
+2. 在本仓库里开一个新的 Claude Code 会话，做一个会用到 Bash 和某个 Skill 的简短任务。
+3. 每个工具调用结束后约 2 秒内，对应的 `tool:Bash` / `skill:<name>` 观测出现在 Langfuse；本轮结束时出现 `turn` 根观测。
+4. `./bin/agent-monitor status` 显示 `daemon: running`、`queued: 0`。

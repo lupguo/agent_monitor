@@ -1,0 +1,36 @@
+# agent-monitor local dev overrides, merged automatically by `docker compose up`.
+#
+# 1. Seeds an org/project/user and fixed API keys, so agent-monitor and the e2e
+#    test (test/e2e) work right after the first start.
+# 2. Publishes only the Langfuse web UI/API (3000) and MinIO's S3 API (moved to
+#    9190) on the host. Postgres, Redis, ClickHouse, MinIO console and the worker
+#    stay on the compose network, so this stack does not collide with other local
+#    databases or another Langfuse on the usual ports. `!override` / `!reset`
+#    need Docker Compose >= 2.24.
+services:
+  langfuse-web:
+    environment:
+      LANGFUSE_INIT_ORG_ID: agent-monitor
+      LANGFUSE_INIT_ORG_NAME: agent-monitor
+      LANGFUSE_INIT_PROJECT_ID: coding-agents
+      LANGFUSE_INIT_PROJECT_NAME: coding-agents
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-agentmonitor-dev
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-agentmonitor-dev
+      LANGFUSE_INIT_USER_EMAIL: dev@agent-monitor.local
+      LANGFUSE_INIT_USER_NAME: dev
+      LANGFUSE_INIT_USER_PASSWORD: agentmonitor
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:9190
+      LANGFUSE_S3_BATCH_EXPORT_EXTERNAL_ENDPOINT: http://localhost:9190
+  langfuse-worker:
+    ports: !reset []
+    environment:
+      LANGFUSE_S3_BATCH_EXPORT_EXTERNAL_ENDPOINT: http://localhost:9190
+  clickhouse:
+    ports: !reset []
+  minio:
+    ports: !override
+      - 9190:9000
+  redis:
+    ports: !reset []
+  postgres:
+    ports: !reset []

@@ -1,0 +1,14 @@
+{
+  "name": "agent-monitor",
+  "description": "agent-monitor: observe coding agents in Langfuse",
+  "owner": {
+    "name": "lupguo"
+  },
+  "plugins": [
+    {
+      "name": "agent-monitor",
+      "source": "./plugins/claude-code",
+      "description": "Stream Claude Code sessions (turns, tools, sub-agents, generations) to Langfuse via the local agent-monitor daemon"
+    }
+  ]
+}
