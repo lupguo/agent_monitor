@@ -76,10 +76,10 @@
 | 代码仓库 | tag `repo:<name>`，`metadata.repo / cwd / git_branch`；不为每个仓库单独建 Project |
 | Claude Code 会话 | Session，`sessionId` = Claude 的 session_id |
 | 一轮（用户提问 → 本轮结束） | 一个 OTel trace。根 span 的 `langfuse.observation.type=agent`，名为 `turn`；trace name `langfuse.trace.name` = `<repo>: <提示词前 60 字>`；根 span 的 input = 用户提示词（截断后），output = 本轮最后的助手文本（v4 中 trace 的 input/output 取自根 observation） |
-| 模型调用 | `type=generation`：`langfuse.observation.model.name`、`langfuse.observation.usage_details`（JSON：input、output、cache_read_input_tokens、cache_creation_input_tokens，以及有值时的 thinking），起止时间 |
+| 模型调用 | `type=generation`：`langfuse.observation.model.name`、`langfuse.observation.usage_details`（JSON：input、output、cache_read_input_tokens、cache_creation_input_tokens、total；thinking token 是 output 的子集，放在 metadata `thinking_tokens` 中，避免总数被重复计算），起止时间 |
 | 工具调用 | `type=tool`，时间从 tool_use 到 tool_result，input/output 截断，错误时 `langfuse.observation.level=ERROR` |
 | Skill / MCP | **独立的 Span，名称稳定**，以支持逐次调用的对比（耗时、错误率、token）：MCP 工具调用的 Span 名为 `mcp:<server>/<tool>`；Skill 调用的 Span 名为 `skill:<name>`；普通工具名为 `tool:<ToolName>`。受 Skill / MCP 影响的 Generation 在 metadata 中带 `skill` / `mcp_server`（来自 `attributionSkill` / `attributionMcpServer`）。另外在 Trace 上加 tag `skill:<name>`、`mcp:<server>`，用来筛选轮次。（实现者的决定：命名一旦确定，后续改动就要重新导入，所以第一版就要固定下来） |
-| 子 Agent | `type=agent`，挂在父级 Task/Agent 工具调用之下，内部再嵌套自己的 Generation / 工具 Span；关联方式是 `subagents/*.meta.json` 中的 `toolUseId` |
+| 子 Agent | `type=agent`，挂在父级 Task/Agent 工具调用之下，内部再嵌套自己的 Generation / 工具 Span；关联方式是 `subagents/*.meta.json` 中的 `toolUseId`；子 Agent transcript 的 `promptId` 与父轮次相同，所以 trace 由 `session_id + promptId` 确定 |
 | 用户 | `userId` = git email（取不到时用系统用户名） |
 | 环境 | `environment` = `dev`（colima 本地）/ `prod`（CVM） |
 
@@ -102,7 +102,7 @@
 ### 4.4 可靠性
 
 - 守护进程把待上报的 span 先写入本地 spool，然后批量发送（按条数 / 时间刷新），失败时指数退避重试；Langfuse 长时间不可达时 spool 设置上限，超出后丢弃最旧的数据并记日志。
-- 每个 transcript 的读取位置持久化，重启后从断点继续读。
+- 读取位置只保存在内存中，不持久化。守护进程启动时，把最近 `startup_lookback`（默认 24h）内修改过的 transcript 从头重放一遍，借此重建解析状态（未结束的轮次、未完成的工具调用）；已经导出过的 span 会被"已导出 span"台账跳过（实现者的决定：这比持久化每个解析器的中间状态更简单，也更可靠）。
 - 守护进程由 launchd 管理（提供 `agent-monitor daemon install/uninstall`），同时 SessionStart Hook 也会兜底拉起。
 
 ### 4.5 离线导入
