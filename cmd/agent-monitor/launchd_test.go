@@ -53,6 +53,13 @@ func TestStopSendsShutdown(t *testing.T) {
 	launchctl = func(args ...string) error { launchctlCalls++; return nil }
 	defer func() { launchctl = old }()
 	t.Setenv("HOME", t.TempDir()) // uninstall removes the plist under HOME
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = devnull // uninstall prints the removed path
+	defer func() { os.Stdout = stdout; devnull.Close() }()
 
 	cfg := testConfig(t)
 	var mu sync.Mutex

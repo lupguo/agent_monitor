@@ -179,6 +179,11 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger, waitLo
 			<-serveErr
 			return nil
 		case err := <-serveErr:
+			if ctx.Err() != nil {
+				// ctx was cancelled and the server (on a derived ctx) won the race.
+				log.Info("daemon stopping")
+				return nil
+			}
 			if errors.Is(err, ipc.ErrRunning) {
 				return errAlreadyRunning
 			}
