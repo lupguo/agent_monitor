@@ -38,7 +38,7 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	db, err := sql.Open("sqlite", path+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +124,21 @@ func (s *Store) Drop(spanIDs []string) error {
 	defer tx.Rollback()
 	for _, id := range spanIDs {
 		if _, err := tx.Exec(`DELETE FROM spool WHERE span_id=?`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Forget removes spans from the exported ledger so they can be enqueued again.
+func (s *Store) Forget(spanIDs []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range spanIDs {
+		if _, err := tx.Exec(`DELETE FROM exported WHERE span_id=?`, id); err != nil {
 			return err
 		}
 	}

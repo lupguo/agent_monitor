@@ -24,6 +24,9 @@ commands:
   daemon install|uninstall|stop    manage the launchd agent
   hook --agent claude-code [--config P]
                                    forward a hook event (reads stdin)
+  import [--config P] [--config-dir D]... [--since YYYY-MM-DD] [--repo NAME]
+         [--session ID] [--dry-run] [--force]
+                                   upload historical sessions
   status [--config P]              show daemon and spool status
   version                          print the version
 `
@@ -39,6 +42,8 @@ func main() {
 		hookMain(args)
 	case "daemon":
 		os.Exit(daemonMain(args))
+	case "import":
+		os.Exit(importMain(args))
 	case "status":
 		os.Exit(statusMain(args))
 	case "version", "--version", "-v":

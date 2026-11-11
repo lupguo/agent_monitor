@@ -1,8 +1,10 @@
 package store
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -77,5 +79,52 @@ func TestStoreDrop(t *testing.T) {
 	st, _ := s.Stats()
 	if st != (Stats{}) {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func TestStoreForget(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "s.db"))
+	s.Enqueue([]Item{{"a", []byte("1")}, {"b", []byte("2")}})
+	if err := s.Ack([]string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.Enqueue([]Item{{"a", []byte("1")}}); n != 0 {
+		t.Fatalf("exported span re-enqueued: %d", n)
+	}
+	if err := s.Forget([]string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.Enqueue([]Item{{"a", []byte("1")}, {"b", []byte("2")}}); n != 1 {
+		t.Fatalf("enqueued %d after Forget(a), want 1", n)
+	}
+	if st, _ := s.Stats(); st != (Stats{Queued: 1, Exported: 1}) {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestStoreConcurrentHandles(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.db")
+	a, b := open(t, p), open(t, p)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for h, s := range []*Store{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				if _, err := s.Enqueue([]Item{{fmt.Sprintf("h%d-%d", h, i), []byte("x")}}); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if st, _ := a.Stats(); st.Queued != 400 {
+		t.Fatalf("queued %d, want 400", st.Queued)
 	}
 }
