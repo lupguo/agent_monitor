@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func run(t *testing.T, dir string, args ...string) {
@@ -59,5 +60,34 @@ func TestRepoName(t *testing.T) {
 func TestUserIDConfigured(t *testing.T) {
 	if UserID("me@x") != "me@x" {
 		t.Fatal("configured should win")
+	}
+}
+
+// TestGitTimeout: a hung git (e.g. a credential or network prompt) must not
+// stall the pipeline; resolution falls back after gitTimeout.
+func TestGitTimeout(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec /bin/sleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("USER", "fallback")
+	old := gitTimeout
+	gitTimeout = 100 * time.Millisecond
+	defer func() { gitTimeout = old }()
+
+	cwd := filepath.Join(t.TempDir(), "myrepo")
+	if err := os.Mkdir(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if got := NewResolver().Name(cwd); got != "myrepo" {
+		t.Errorf("Name = %q, want myrepo", got)
+	}
+	if got := UserID(""); got != "fallback" {
+		t.Errorf("UserID = %q, want fallback", got)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("took %v; git was not timed out", d)
 	}
 }

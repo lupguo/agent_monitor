@@ -3,7 +3,9 @@ package sender
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,5 +130,50 @@ func TestDrainAllAndRun(t *testing.T) {
 	}
 	if q, _ := st2.Stats(); q != (store.Stats{Exported: 2}) {
 		t.Fatalf("%+v", q)
+	}
+}
+
+type authErr struct{}
+
+func (authErr) Error() string     { return "langfuse status 401" }
+func (authErr) AuthFailure() bool { return true }
+
+// levelRecorder is a slog handler recording the levels of logged records.
+type levelRecorder struct {
+	mu     sync.Mutex
+	levels []slog.Level
+}
+
+func (h *levelRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (h *levelRecorder) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.levels = append(h.levels, r.Level)
+	h.mu.Unlock()
+	return nil
+}
+func (h *levelRecorder) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *levelRecorder) WithGroup(string) slog.Handler      { return h }
+
+// TestSenderAuthFailureKeepsSpool: rejected credentials are retried (the
+// spool is kept until the keys are fixed) and logged at error level.
+func TestSenderAuthFailureKeepsSpool(t *testing.T) {
+	st := setup(t, "a", "b")
+	h := &levelRecorder{}
+	s := &Sender{Store: st, Exporter: &fakeExp{fails: 1 << 30, err: authErr{}}, BatchSize: 10,
+		Log: slog.New(h), MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond, Interval: time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	s.Run(ctx)
+	if stats, _ := st.Stats(); stats.Queued != 2 {
+		t.Fatalf("queued = %d, want 2 kept", stats.Queued)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	hasError := false
+	for _, l := range h.levels {
+		hasError = hasError || l == slog.LevelError
+	}
+	if !hasError {
+		t.Fatalf("levels %v, want an error-level log", h.levels)
 	}
 }

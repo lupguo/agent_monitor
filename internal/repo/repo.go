@@ -2,11 +2,13 @@
 package repo
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Resolver resolves repo names, caching per cwd.
@@ -14,6 +16,9 @@ type Resolver struct {
 	mu    sync.Mutex
 	cache map[string]string
 }
+
+// gitTimeout bounds each git call.
+var gitTimeout = 2 * time.Second
 
 func NewResolver() *Resolver { return &Resolver{cache: map[string]string{}} }
 
@@ -32,8 +37,12 @@ func (r *Resolver) Name(cwd string) string {
 	return n
 }
 
-func git(dir string, args ...string) string {
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+// git runs git with gitTimeout and returns its trimmed stdout, or "" on any
+// failure.
+func git(args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
 		return ""
 	}
@@ -42,7 +51,7 @@ func git(dir string, args ...string) string {
 
 func resolve(cwd string) string {
 	if st, err := os.Stat(cwd); err == nil && st.IsDir() {
-		if u := git(cwd, "remote", "get-url", "origin"); u != "" {
+		if u := git("-C", cwd, "remote", "get-url", "origin"); u != "" {
 			u = strings.TrimRight(u, "/")
 			if i := strings.LastIndexAny(u, "/:\\"); i >= 0 {
 				u = u[i+1:]
@@ -51,7 +60,7 @@ func resolve(cwd string) string {
 				return u
 			}
 		}
-		if cd := git(cwd, "rev-parse", "--git-common-dir"); cd != "" {
+		if cd := git("-C", cwd, "rev-parse", "--git-common-dir"); cd != "" {
 			if !filepath.IsAbs(cd) {
 				cd = filepath.Join(cwd, cd)
 			}
@@ -73,10 +82,8 @@ func UserID(configured string) string {
 	if configured != "" {
 		return configured
 	}
-	if out, err := exec.Command("git", "config", "--global", "user.email").Output(); err == nil {
-		if e := strings.TrimSpace(string(out)); e != "" {
-			return e
-		}
+	if e := git("config", "--global", "user.email"); e != "" {
+		return e
 	}
 	return os.Getenv("USER")
 }

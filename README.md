@@ -52,7 +52,8 @@ langfuse:
   environment: dev
 ```
 
-`agents.claude_code.config_dirs` 列出你在用的所有 Claude Code 配置目录，默认 `[~/.claude, ~/.tclaude]`。
+`agents.claude_code.config_dirs` 列出你在用的所有 Claude Code 配置目录。代码默认值只有 `[~/.claude]`；示例配置里写的是
+`[~/.claude, ~/.tclaude]`。如果你用 `CLAUDE_CONFIG_DIR` 指向了别的目录，必须把它加进这个列表，否则那些会话不会被采集。
 
 ### 3. 安装守护进程（launchd）
 
@@ -72,7 +73,8 @@ langfuse:
 `stop`、`uninstall`、`install` 还会通过 socket 请求正在运行的守护进程（包括 hook 拉起、不归 launchd 管的那个）优雅退出；
 launchd 以 `daemon --wait-lock` 启动，会等前一个进程释放 `daemon.lock` 后再接管，所以改完配置重新 `install` 即可生效。
 
-即使没装 launchd，hook 发现守护进程不在时也会自动拉起一个；两者通过 `~/.agent-monitor/daemon.lock` 保证同一时间只有一个在跑。
+即使没装 launchd，hook 在 `SessionStart` 时发现守护进程不在也会自动拉起一个（只在 `SessionStart` 时拉起：没装 launchd 时，
+守护进程崩溃后要到下一个会话开始才会重启）；两者通过 `~/.agent-monitor/daemon.lock` 保证同一时间只有一个在跑。
 日志在 `~/.agent-monitor/daemon.log`。
 
 ### 4. 安装 Claude Code 插件

@@ -459,3 +459,36 @@ func TestParserLeavesCutsToPipeline(t *testing.T) {
 		t.Errorf("status message %d runes, want full 300", len([]rune(tool.Obs.StatusMessage)))
 	}
 }
+
+// TestSubagentMetaWrittenLate: Claude Code may write agent-<id>.meta.json
+// after the transcript; the agent root still gets its type and parent tool.
+func TestSubagentMetaWrittenLate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "projects", "-tmp-repo", "s1", "subagents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "agent-aa1.jsonl")
+	p, err := New([]string{"/unused"}).NewParser(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []event.Record
+	for _, l := range readLines(t, subFixture) {
+		recs = append(recs, p.Feed(l, baseNow)...)
+	}
+	meta, err := os.ReadFile(filepath.Join(filepath.Dir(subFixture), "agent-aa1.meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent-aa1.meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recs = append(recs, p.Flush()...)
+	a, ok := byKey(t, recs)["agent:aa1"]
+	if !ok {
+		t.Fatalf("missing agent:aa1 in %v", keys(recs))
+	}
+	if a.Obs.Name != "agent:general-purpose" || a.Obs.ParentKey != "tool:toolu_9" {
+		t.Errorf("agent root name/parent = %q/%q", a.Obs.Name, a.Obs.ParentKey)
+	}
+}

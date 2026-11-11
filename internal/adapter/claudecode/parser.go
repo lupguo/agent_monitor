@@ -53,8 +53,9 @@ type turnState struct {
 
 // Parser is the transcript state machine for one main or sub-agent file.
 type Parser struct {
-	agentID string // non-empty for sub-agent files
-	meta    meta
+	agentID  string // non-empty for sub-agent files
+	meta     meta
+	metaPath string // sibling agent-<id>.meta.json of a sub-agent file
 
 	skipped int
 	sess    event.Session
@@ -522,6 +523,7 @@ func (p *Parser) toolObs(ts *toolState, end time.Time) event.Observation {
 }
 
 func (p *Parser) agentRecord() event.Record {
+	p.loadMeta()
 	parent := "turn:" + p.subTraceKey()
 	if p.meta.ToolUseID != "" {
 		parent = "tool:" + p.meta.ToolUseID

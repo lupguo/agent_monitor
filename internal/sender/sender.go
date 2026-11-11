@@ -56,6 +56,9 @@ func (s *Sender) Kick() {
 
 type permanent interface{ Permanent() bool }
 
+// authFailure marks retryable errors caused by bad credentials.
+type authFailure interface{ AuthFailure() bool }
+
 // DrainOnce sends one batch. Retryable errors leave items spooled; permanent
 // errors drop the batch (logged) and return nil.
 func (s *Sender) DrainOnce(ctx context.Context) (int, error) {
@@ -157,7 +160,12 @@ func (s *Sender) Run(ctx context.Context) {
 				} else if backoff *= 2; backoff > maxB {
 					backoff = maxB
 				}
-				s.log().Warn("export failed, backing off", "err", err, "backoff", backoff)
+				var a authFailure
+				if errors.As(err, &a) && a.AuthFailure() {
+					s.log().Error("langfuse rejected the keys; spool kept, check langfuse.public_key/secret_key", "err", err, "backoff", backoff)
+				} else {
+					s.log().Warn("export failed, backing off", "err", err, "backoff", backoff)
+				}
 				wait = backoff
 				break
 			}

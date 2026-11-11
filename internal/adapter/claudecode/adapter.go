@@ -82,11 +82,21 @@ func (a *claudeAdapter) NewParser(path string) (adapter.Parser, error) {
 		return newParser(""), nil
 	}
 	p := newParser(info.agentID)
-	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
-	if b, err := os.ReadFile(metaPath); err == nil {
+	p.metaPath = strings.TrimSuffix(path, ".jsonl") + ".meta.json"
+	p.loadMeta()
+	return p, nil
+}
+
+// loadMeta reads the sibling .meta.json unless it was already read; it may
+// be written after the transcript, so it is retried when the agent root is
+// built.
+func (p *Parser) loadMeta() {
+	if p.metaPath == "" || p.meta != (meta{}) {
+		return
+	}
+	if b, err := os.ReadFile(p.metaPath); err == nil {
 		_ = json.Unmarshal(b, &p.meta)
 	}
-	return p, nil
 }
 
 func (a *claudeAdapter) ParseHook(stdin []byte) (adapter.Signal, error) {
