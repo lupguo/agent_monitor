@@ -2,3 +2,4 @@
 /bin/
 *.log
 .superpowers/
+/plugins/claude-code/bin/

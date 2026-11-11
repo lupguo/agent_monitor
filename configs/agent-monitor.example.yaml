@@ -1,0 +1,39 @@
+# agent-monitor example config (~/.agent-monitor/config.yaml). Values shown are defaults
+# except config_dirs. Env LANGFUSE_HOST / LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY override.
+langfuse:
+  host: http://localhost:3000
+  public_key: ""
+  secret_key: ""
+  environment: dev
+user_id: ""
+agents:
+  claude_code:
+    enabled: true
+    config_dirs: [~/.claude, ~/.tclaude]
+truncate:          # runes; 0 = unlimited
+  prompt: 4000
+  assistant: 4000
+  thinking: 2000
+  tool_input: 2000
+  tool_output: 2000
+redact:
+  enabled: true
+  disable_builtin: []
+  extra: []        # - {name: internal-token, pattern: "tok_[a-z0-9]+", replace: "[REDACTED]"}
+# exclude:
+#   repos: [private-repo]
+#   paths: [~/secret-project]
+exclude:
+  repos: []
+  paths: []
+export:
+  batch_size: 100
+  flush_interval: 1s
+  timeout: 10s
+  max_spool: 100000
+daemon:
+  idle_flush: 60m
+  startup_lookback: 24h
+  rescan_interval: 10s
+state_dir: ~/.agent-monitor
+log_level: info
