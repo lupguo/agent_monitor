@@ -136,14 +136,21 @@ func (c *Collector) Tick() {
 	}
 }
 
-// ImportFile reads path from the start with a fresh parser and flushes it.
-func (c *Collector) ImportFile(path string) error {
+// ImportFile reads path from the start with a fresh parser and, when flush
+// is set, flushes it. Callers must not flush a file that may still be
+// written to: the flush would export open tools as incomplete and close the
+// turn early, and the ledger keeps those first versions.
+func (c *Collector) ImportFile(path string, flush bool) error {
 	c.tail.Forget(path)
 	delete(c.files, path) // discard without flushing: lines are re-read below
 	if err := c.Poke(path); err != nil {
 		return err
 	}
-	c.FlushFile(path)
+	if flush {
+		c.FlushFile(path)
+	} else {
+		delete(c.files, path)
+	}
 	return nil
 }
 

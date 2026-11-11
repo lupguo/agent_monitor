@@ -84,7 +84,7 @@ func Run(ctx context.Context, w io.Writer, cfg *config.Config, opt Options) erro
 	}
 	files := collector.Scan(roots, opt.Since, match)
 	for _, p := range files {
-		if err := coll.ImportFile(p); err != nil {
+		if err := coll.ImportFile(p, finished(p, cfg.Daemon.IdleFlush)); err != nil {
 			fmt.Fprintf(os.Stderr, "agent-monitor: skipping %s: %v\n", p, err)
 		}
 	}
@@ -143,6 +143,17 @@ func Run(ctx context.Context, w io.Writer, cfg *config.Config, opt Options) erro
 		BatchSize: cfg.Export.BatchSize,
 	}
 	return drainWithProgress(ctx, w, st, snd)
+}
+
+// finished reports whether path has not been written to for idle, so its
+// session is over and its open tools and turn may be flushed. A live file
+// is only fed: the daemon completes it from the transcript later.
+func finished(path string, idle time.Duration) bool {
+	if idle <= 0 {
+		return true
+	}
+	st, err := os.Stat(path)
+	return err == nil && time.Since(st.ModTime()) >= idle
 }
 
 func handOffToDaemon(w io.Writer, cfg *config.Config, n int) error {

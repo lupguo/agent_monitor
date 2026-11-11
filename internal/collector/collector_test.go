@@ -291,7 +291,7 @@ func TestReplayNoDuplicates(t *testing.T) {
 
 	a := New(adapters(dir), sink, Options{FinalFlush: 24 * time.Hour})
 	for _, p := range []string{mainPath, subPath} {
-		if err := a.ImportFile(p); err != nil {
+		if err := a.ImportFile(p, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -316,7 +316,7 @@ func TestReplayNoDuplicates(t *testing.T) {
 	added = 0
 	b := New(adapters(dir), sink, Options{FinalFlush: 24 * time.Hour})
 	for _, p := range []string{mainPath, subPath} {
-		if err := b.ImportFile(p); err != nil {
+		if err := b.ImportFile(p, true); err != nil {
 			t.Fatal(err)
 		}
 	}
