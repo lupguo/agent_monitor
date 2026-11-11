@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	collectorpb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/lupguo/agent_monitor/internal/adapter"
+	"github.com/lupguo/agent_monitor/internal/ipc"
+)
+
+// fakeLangfuse records the names of the spans it receives.
+type fakeLangfuse struct {
+	mu    sync.Mutex
+	names map[string]int
+}
+
+func (f *fakeLangfuse) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/public/otel/v1/traces" || r.Header.Get("Content-Type") != "application/x-protobuf" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	b, _ := io.ReadAll(r.Body)
+	var req collectorpb.ExportTraceServiceRequest
+	if err := proto.Unmarshal(b, &req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	for _, rs := range req.ResourceSpans {
+		for _, ss := range rs.ScopeSpans {
+			for _, s := range ss.Spans {
+				f.names[s.Name]++
+			}
+		}
+	}
+	f.mu.Unlock()
+}
+
+func (f *fakeLangfuse) has(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.names[name] > 0
+}
+
+func TestDaemonExportsNewTranscript(t *testing.T) {
+	fake := &fakeLangfuse{names: map[string]int{}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	cfg := testConfig(t)
+	cfg.Langfuse.Host = srv.URL
+	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "pk", "sk"
+	cfg.UserID = "tester"
+	cfg.Export.FlushInterval = 100 * time.Millisecond
+	claudeDir := cfg.Agents.ClaudeCode.ConfigDirs[0]
+	if err := os.MkdirAll(filepath.Join(claudeDir, "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runDaemon(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ipc.Ping(cfg.SocketPath(), 100*time.Millisecond) {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("daemon not up: %v", <-done)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// A second daemon on the same state dir refuses to start.
+	if err := runDaemon(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil))); err != errAlreadyRunning {
+		t.Fatalf("second daemon: %v, want errAlreadyRunning", err)
+	}
+
+	// A transcript appearing in a new project dir is picked up by the watcher.
+	src, err := os.ReadFile("../../internal/adapter/claudecode/testdata/projects/-tmp-repo/s1.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := filepath.Join(claudeDir, "projects", "-tmp-repo")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(proj, "s1.jsonl")
+	if err := os.WriteFile(transcript, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline = time.Now().Add(5 * time.Second)
+	for !(fake.has("turn") && fake.has("tool:Bash")) {
+		if time.Now().After(deadline) {
+			fake.mu.Lock()
+			t.Fatalf("spans not exported in time; got %v", fake.names)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Signals are accepted while running.
+	if err := ipc.Send(cfg.SocketPath(), adapter.Signal{Agent: "claude-code", Event: "SessionEnd",
+		SessionID: "s1", TranscriptPath: transcript}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runDaemon: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("daemon did not stop")
+	}
+	if ipc.Ping(cfg.SocketPath(), 100*time.Millisecond) {
+		t.Fatal("socket still answering after stop")
+	}
+}
+
+func TestDaemonRequiresKeys(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "", ""
+	if err := runDaemon(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+		t.Fatal("want error without Langfuse keys")
+	}
+}
+
+func TestWithin(t *testing.T) {
+	cases := []struct {
+		path, dir string
+		want      bool
+	}{
+		{"/a/projects", "/a/projects", true},
+		{"/a/projects/x", "/a/projects", true},
+		{"/a/projectsx", "/a/projects", false},
+		{"/b/projects", "/a/projects", false},
+	}
+	for _, c := range cases {
+		if got := within(c.path, c.dir); got != c.want {
+			t.Errorf("within(%q,%q)=%v", c.path, c.dir, got)
+		}
+	}
+}

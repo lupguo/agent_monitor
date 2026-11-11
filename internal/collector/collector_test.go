@@ -307,3 +307,90 @@ func TestFlushSession(t *testing.T) {
 		t.Fatalf("second FlushSession re-emitted %q", rec.keys())
 	}
 }
+
+// TestRestartMidTurn pins Review Focus 3 for a daemon restart in the middle
+// of a turn: the replay adds nothing already exported, and the turn still
+// completes once the rest of it is written.
+func TestRestartMidTurn(t *testing.T) {
+	dir, mainPath, _ := fixture(t)
+	lines := fixtureLines(t, mainPath)
+	writeLines(t, mainPath, lines[:4], false)
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// sink enqueues each record on its own and records the keys actually added.
+	var added []string
+	var sinkErr error
+	sink := func(recs []event.Record) {
+		for _, r := range recs {
+			items, err := langfuse.Encode([]event.Record{r}, "test")
+			if err != nil {
+				sinkErr = err
+				return
+			}
+			n, err := st.Enqueue(items)
+			if err != nil {
+				sinkErr = err
+				return
+			}
+			if n > 0 {
+				added = append(added, r.Obs.Key)
+			}
+		}
+	}
+	ackAll := func() {
+		t.Helper()
+		queued, err := st.Next(1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(queued))
+		for _, it := range queued {
+			ids = append(ids, it.SpanID)
+		}
+		if err := st.Ack(ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := New(adapters(dir), sink, Options{IdleFlush: time.Minute})
+	if err := a.Poke(mainPath); err != nil {
+		t.Fatal(err)
+	}
+	if sinkErr != nil {
+		t.Fatal(sinkErr)
+	}
+	if !sortedEq(added, []string{"tool:toolu_1"}) {
+		t.Fatalf("collector A added %q", added)
+	}
+	ackAll()
+
+	// Restart: a fresh collector replays the file from offset 0.
+	added = nil
+	b := New(adapters(dir), sink, Options{IdleFlush: time.Minute})
+	if err := b.Poke(mainPath); err != nil {
+		t.Fatal(err)
+	}
+	if sinkErr != nil {
+		t.Fatal(sinkErr)
+	}
+	if len(added) != 0 {
+		t.Fatalf("replay of lines 1-4 added %q, want nothing", added)
+	}
+
+	writeLines(t, mainPath, lines[4:], true)
+	if err := b.Poke(mainPath); err != nil {
+		t.Fatal(err)
+	}
+	if sinkErr != nil {
+		t.Fatal(sinkErr)
+	}
+	want := []string{"gen:msg_1", "gen:msg_2", "gen:msg_3", "tool:toolu_2", "turn:p1"}
+	if !sortedEq(added, want) {
+		t.Fatalf("after rest of turn added %q, want %q", added, want)
+	}
+}
