@@ -71,7 +71,7 @@ func TestImportReachesLangfuse(t *testing.T) {
 	}
 	cfg.StateDir = filepath.Join(root, "state")
 	cfg.Agents.ClaudeCode.Enabled = true
-	cfg.Agents.ClaudeCode.ConfigDirs = []string{claudeDir}
+	cfg.Agents.ClaudeCode.ConfigDirs = []config.ConfigDir{{Dir: claudeDir, Client: wantClient}}
 	cfg.Langfuse.Host, cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = host, pk, sk
 	cfg.Langfuse.Environment = "e2e"
 
@@ -106,6 +106,66 @@ func TestImportReachesLangfuse(t *testing.T) {
 	if !hasGen {
 		t.Errorf("no GENERATION with model %q in %+v", wantModel, obs)
 	}
+	for id := range traces {
+		tags, client, err := traceClient(host, pk, sk, id)
+		if err != nil {
+			t.Fatalf("read trace %s: %v", id, err)
+		}
+		if !contains(tags, wantClientTag) || !contains(tags, "agent:claude-code") || client != wantClient {
+			t.Errorf("trace %s tags = %v client = %q, want %q, agent:claude-code and client %q",
+				id, tags, client, wantClientTag, wantClient)
+		}
+	}
+}
+
+const (
+	wantClient    = "e2e-client"
+	wantClientTag = "client:" + wantClient
+)
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+// traceClient reads the trace tags and client metadata off one observation of
+// the trace through the v2 read path (the v1 traces endpoint is not fed by
+// OTLP ingestion in Langfuse v4).
+func traceClient(host, pk, sk, traceID string) ([]string, string, error) {
+	q := url.Values{"traceId": {traceID}, "fields": {"core,metadata"}, "limit": {"1"}}
+	req, err := http.NewRequest(http.MethodGet, host+"/api/public/v2/observations?"+q.Encode(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.SetBasicAuth(pk, sk)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("status %s", resp.Status)
+	}
+	var page struct {
+		Data []struct {
+			Metadata struct {
+				Client string   `json:"client"`
+				Tags   []string `json:"attributes.langfuse.trace.tags"`
+			} `json:"metadata"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
+		return nil, "", err
+	}
+	if len(page.Data) == 0 {
+		return nil, "", fmt.Errorf("no observations")
+	}
+	m := page.Data[0].Metadata
+	return m.Tags, m.Client, nil
 }
 
 func checkHealth(host string) error {

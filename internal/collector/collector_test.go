@@ -107,7 +107,7 @@ func sortedEq(got, want []string) bool {
 }
 
 func adapters(dir string) []adapter.Adapter {
-	return []adapter.Adapter{claudecode.New([]string{dir})}
+	return []adapter.Adapter{claudecode.New([]claudecode.Dir{{Path: dir}})}
 }
 
 func TestCollectorStreams(t *testing.T) {

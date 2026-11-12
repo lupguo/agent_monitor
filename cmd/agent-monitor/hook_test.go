@@ -28,7 +28,7 @@ func testConfig(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	cfg.StateDir = dir
-	cfg.Agents.ClaudeCode.ConfigDirs = []string{filepath.Join(dir, "claude")}
+	cfg.Agents.ClaudeCode.ConfigDirs = []config.ConfigDir{{Dir: filepath.Join(dir, "claude"), Client: "claude"}}
 	return cfg
 }
 

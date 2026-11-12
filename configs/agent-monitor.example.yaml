@@ -9,7 +9,10 @@ user_id: ""
 agents:
   claude_code:
     enabled: true
-    config_dirs: [~/.claude, ~/.tclaude]
+    # client tags each dir's sessions client:<client>, telling claude-code forks apart
+    config_dirs:
+      - {dir: ~/.claude, client: claude}
+      - {dir: ~/.tclaude, client: tclaude}
 truncate:          # runes; 0 = unlimited
   prompt: 4000
   assistant: 4000

@@ -47,8 +47,12 @@ func BuildSpan(r event.Record, environment string) *tracepb.Span {
 		obsType = "tool"
 	}
 
+	tags := []string{"agent:" + r.Session.Agent, "repo:" + r.Repo}
+	if r.Session.Client != "" {
+		tags = append(tags, "client:"+r.Session.Client)
+	}
 	tagVals := []*commonpb.AnyValue{}
-	for _, t := range append([]string{"agent:" + r.Session.Agent, "repo:" + r.Repo}, o.Tags...) {
+	for _, t := range append(tags, o.Tags...) {
 		tagVals = append(tagVals, &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: t}})
 	}
 
@@ -62,6 +66,9 @@ func BuildSpan(r event.Record, environment string) *tracepb.Span {
 		strAttr("langfuse.trace.metadata.repo", r.Repo),
 		strAttr("langfuse.trace.metadata.cwd", r.Session.Cwd),
 		strAttr("langfuse.trace.metadata.git_branch", r.Session.GitBranch),
+	}
+	if r.Session.Client != "" {
+		a = append(a, strAttr("langfuse.trace.metadata.client", r.Session.Client))
 	}
 	if r.TraceName != "" {
 		a = append(a, strAttr("langfuse.trace.name", r.Repo+": "+r.TraceName))

@@ -49,7 +49,7 @@ func readLines(t *testing.T, path string) [][]byte {
 
 func openParser(t *testing.T, path string) adapter.Parser {
 	t.Helper()
-	p, err := New([]string{"/unused"}).NewParser(path)
+	p, err := New([]Dir{{Path: "/unused"}}).NewParser(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +468,7 @@ func TestSubagentMetaWrittenLate(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "agent-aa1.jsonl")
-	p, err := New([]string{"/unused"}).NewParser(path)
+	p, err := New([]Dir{{Path: "/unused"}}).NewParser(path)
 	if err != nil {
 		t.Fatal(err)
 	}

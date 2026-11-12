@@ -2,6 +2,7 @@ package langfuse
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 	"time"
 
@@ -116,6 +117,33 @@ func TestBuildTurnRootSpan(t *testing.T) {
 	}
 	if _, ok := attrs(s)["langfuse.observation.input"]; ok {
 		t.Error("empty input should be omitted")
+	}
+}
+
+func TestBuildSpanClientTagAndMetadata(t *testing.T) {
+	r := genRecord()
+	r.Session.Client = "tclaude"
+	s := BuildSpan(r, "dev")
+	var got []string
+	for _, v := range attrs(s)["langfuse.trace.tags"].GetArrayValue().GetValues() {
+		got = append(got, v.GetStringValue())
+	}
+	want := []string{"agent:claude-code", "repo:agent_monitor", "client:tclaude"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tags = %v, want %v", got, want)
+	}
+	if str(t, s, "langfuse.trace.metadata.client") != "tclaude" {
+		t.Error("client metadata")
+	}
+	// the client must not change ids: traces stay where they were
+	if !bytes.Equal(s.TraceId, TraceID("claude-code", "s1", "p1")) {
+		t.Error("trace id changed")
+	}
+}
+
+func TestBuildSpanNoClientNoClientMetadata(t *testing.T) {
+	if _, ok := attrs(BuildSpan(genRecord(), "dev"))["langfuse.trace.metadata.client"]; ok {
+		t.Error("client metadata must be absent when client is empty")
 	}
 }
 

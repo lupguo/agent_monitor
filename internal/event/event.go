@@ -51,6 +51,9 @@ type Observation struct {
 // Session identifies the agent session an observation belongs to.
 type Session struct {
 	Agent, SessionID, Cwd, GitBranch string
+	// Client names the concrete client build (e.g. a claude-code fork); ""
+	// when not configured. It is a tag only and never part of span ids.
+	Client string
 }
 
 // Record is an Observation together with its session and trace context.

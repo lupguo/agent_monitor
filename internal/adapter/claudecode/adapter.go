@@ -14,13 +14,31 @@ import (
 
 const agentName = "claude-code"
 
+// Dir is a Claude Code config dir and the client name its sessions carry.
+type Dir struct {
+	Path   string
+	Client string // "" when not configured
+}
+
 type claudeAdapter struct {
-	configDirs []string
+	configDirs []Dir
 }
 
 // New returns the Claude Code adapter watching <dir>/projects for each config dir.
-func New(configDirs []string) adapter.Adapter {
+func New(configDirs []Dir) adapter.Adapter {
 	return &claudeAdapter{configDirs: configDirs}
+}
+
+// clientOf returns the client of the config dir whose projects tree holds path.
+func (a *claudeAdapter) clientOf(path string) string {
+	path = filepath.Clean(path)
+	for _, d := range a.configDirs {
+		root := filepath.Join(d.Path, "projects") + string(filepath.Separator)
+		if strings.HasPrefix(path, root) {
+			return d.Client
+		}
+	}
+	return ""
 }
 
 func (a *claudeAdapter) Name() string { return agentName }
@@ -28,7 +46,7 @@ func (a *claudeAdapter) Name() string { return agentName }
 func (a *claudeAdapter) Roots() []string {
 	roots := make([]string, 0, len(a.configDirs))
 	for _, d := range a.configDirs {
-		roots = append(roots, filepath.Join(d, "projects"))
+		roots = append(roots, filepath.Join(d.Path, "projects"))
 	}
 	return roots
 }
@@ -78,10 +96,11 @@ func (a *claudeAdapter) NewParser(path string) (adapter.Parser, error) {
 	if !ok {
 		return nil, fmt.Errorf("claudecode: not a transcript path: %s", path)
 	}
-	if info.agentID == "" {
-		return newParser(""), nil
-	}
 	p := newParser(info.agentID)
+	p.sess.Client = a.clientOf(path)
+	if info.agentID == "" {
+		return p, nil
+	}
 	p.metaPath = strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	p.loadMeta()
 	return p, nil

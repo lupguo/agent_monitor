@@ -94,6 +94,10 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger, waitLo
 		return fmt.Errorf("pipeline: %w", err)
 	}
 
+	for _, dir := range cfg.Agents.ClaudeCode.MissingClients() {
+		log.Warn("claude_code config dir has no client name; its traces get no client: tag", "dir", dir,
+			"fix", "use config_dirs: [{dir: <path>, client: <name>}]")
+	}
 	d := &daemon{cfg: cfg, log: log, adapters: agents.Enabled(cfg)}
 	d.snd = &sender.Sender{
 		Store:     st,

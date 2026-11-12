@@ -20,9 +20,27 @@ type Langfuse struct {
 	Environment string `yaml:"environment"`
 }
 
+// ConfigDir is one Claude Code config directory and the client name its
+// sessions are tagged with (client:<name>), which tells forks sharing the
+// claude-code transcript format apart.
+type ConfigDir struct {
+	Dir    string `yaml:"dir"`
+	Client string `yaml:"client"`
+}
+
+// UnmarshalYAML also accepts the legacy plain-path form, which has no client.
+func (d *ConfigDir) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*d = ConfigDir{}
+		return n.Decode(&d.Dir)
+	}
+	type plain ConfigDir
+	return n.Decode((*plain)(d))
+}
+
 type ClaudeCode struct {
-	Enabled    bool     `yaml:"enabled"`
-	ConfigDirs []string `yaml:"config_dirs"`
+	Enabled    bool        `yaml:"enabled"`
+	ConfigDirs []ConfigDir `yaml:"config_dirs"`
 }
 
 type Truncate struct {
@@ -97,10 +115,38 @@ func expand(p string) string {
 	return p
 }
 
+// ResolveDirs turns ad-hoc dir paths (e.g. `import --config-dir`) into
+// ConfigDirs, taking each client from the configured entry with the same path.
+func (cc ClaudeCode) ResolveDirs(dirs []string) []ConfigDir {
+	out := make([]ConfigDir, 0, len(dirs))
+	for _, d := range dirs {
+		cd := ConfigDir{Dir: filepath.Clean(expand(d))}
+		for _, c := range cc.ConfigDirs {
+			if filepath.Clean(c.Dir) == cd.Dir {
+				cd.Client = c.Client
+				break
+			}
+		}
+		out = append(out, cd)
+	}
+	return out
+}
+
+// MissingClients lists configured Claude Code dirs that have no client name.
+func (cc ClaudeCode) MissingClients() []string {
+	var out []string
+	for _, d := range cc.ConfigDirs {
+		if d.Client == "" {
+			out = append(out, d.Dir)
+		}
+	}
+	return out
+}
+
 func defaults() *Config {
 	c := &Config{}
 	c.Langfuse = Langfuse{Host: "http://localhost:3000", Environment: "dev"}
-	c.Agents.ClaudeCode = ClaudeCode{Enabled: true, ConfigDirs: []string{"~/.claude"}}
+	c.Agents.ClaudeCode = ClaudeCode{Enabled: true, ConfigDirs: []ConfigDir{{Dir: "~/.claude", Client: "claude"}}}
 	c.Truncate = Truncate{Prompt: 4000, Assistant: 4000, Thinking: 2000, ToolInput: 2000, ToolOutput: 2000}
 	c.Redact.Enabled = true
 	c.Export = Export{BatchSize: 100, FlushInterval: time.Second, Timeout: 10 * time.Second, MaxSpool: 100000}
@@ -129,7 +175,10 @@ func Load(path string) (*Config, error) {
 	}
 	c.StateDir = expand(c.StateDir)
 	for i, d := range c.Agents.ClaudeCode.ConfigDirs {
-		c.Agents.ClaudeCode.ConfigDirs[i] = expand(d)
+		if d.Dir == "" {
+			return nil, fmt.Errorf("config %s: agents.claude_code.config_dirs[%d]: dir is required", path, i)
+		}
+		c.Agents.ClaudeCode.ConfigDirs[i].Dir = expand(d.Dir)
 	}
 	if v := os.Getenv("LANGFUSE_HOST"); v != "" {
 		c.Langfuse.Host = v

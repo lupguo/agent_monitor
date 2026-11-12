@@ -9,6 +9,7 @@ import (
 
 	"github.com/lupguo/agent_monitor/internal/adapter"
 	"github.com/lupguo/agent_monitor/internal/adapter/claudecode"
+	"github.com/lupguo/agent_monitor/internal/agents"
 	"github.com/lupguo/agent_monitor/internal/config"
 	"github.com/lupguo/agent_monitor/internal/ipc"
 )
@@ -23,7 +24,7 @@ const (
 func hookAdapter(cfg *config.Config, agent string) adapter.Adapter {
 	switch agent {
 	case "claude-code":
-		return claudecode.New(cfg.Agents.ClaudeCode.ConfigDirs)
+		return claudecode.New(agents.ClaudeDirs(cfg.Agents.ClaudeCode.ConfigDirs))
 	}
 	return nil
 }

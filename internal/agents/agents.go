@@ -11,7 +11,16 @@ import (
 func Enabled(cfg *config.Config) []adapter.Adapter {
 	var out []adapter.Adapter
 	if cfg.Agents.ClaudeCode.Enabled {
-		out = append(out, claudecode.New(cfg.Agents.ClaudeCode.ConfigDirs))
+		out = append(out, claudecode.New(ClaudeDirs(cfg.Agents.ClaudeCode.ConfigDirs)))
+	}
+	return out
+}
+
+// ClaudeDirs converts configured dirs into the Claude Code adapter's form.
+func ClaudeDirs(dirs []config.ConfigDir) []claudecode.Dir {
+	out := make([]claudecode.Dir, 0, len(dirs))
+	for _, d := range dirs {
+		out = append(out, claudecode.Dir{Path: d.Dir, Client: d.Client})
 	}
 	return out
 }

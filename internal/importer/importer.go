@@ -43,7 +43,7 @@ type Options struct {
 func Run(ctx context.Context, w io.Writer, cfg *config.Config, opt Options) error {
 	if len(opt.ConfigDirs) > 0 {
 		c := *cfg
-		c.Agents.ClaudeCode.ConfigDirs = opt.ConfigDirs
+		c.Agents.ClaudeCode.ConfigDirs = cfg.Agents.ClaudeCode.ResolveDirs(opt.ConfigDirs)
 		cfg = &c
 	}
 	if !opt.DryRun && (cfg.Langfuse.PublicKey == "" || cfg.Langfuse.SecretKey == "") {

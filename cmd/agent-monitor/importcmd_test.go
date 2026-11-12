@@ -37,7 +37,7 @@ func importFixture(t *testing.T) (*config.Config, *fakeLangfuse) {
 	cfg.Langfuse.Host = srv.URL
 	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "pk", "sk"
 	src := "../../internal/adapter/claudecode/testdata/projects"
-	dst := filepath.Join(cfg.Agents.ClaudeCode.ConfigDirs[0], "projects")
+	dst := filepath.Join(cfg.Agents.ClaudeCode.ConfigDirs[0].Dir, "projects")
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -73,7 +73,7 @@ func TestImportLiveFileNotFlushed(t *testing.T) {
 	}{{"live", 0, false}, {"old", 2 * time.Hour, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, fake := importFixture(t)
-			proj := filepath.Join(cfg.Agents.ClaudeCode.ConfigDirs[0], "projects", "-tmp-repo")
+			proj := filepath.Join(cfg.Agents.ClaudeCode.ConfigDirs[0].Dir, "projects", "-tmp-repo")
 			if err := os.RemoveAll(filepath.Join(proj, "s1")); err != nil {
 				t.Fatal(err)
 			}

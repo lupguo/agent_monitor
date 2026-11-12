@@ -29,7 +29,7 @@ func daemonConfig(t *testing.T) *config.Config {
 	cfg := testConfig(t)
 	cfg.Langfuse.Host = "http://127.0.0.1:1" // nothing is exported in these tests
 	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "pk", "sk"
-	if err := os.MkdirAll(filepath.Join(cfg.Agents.ClaudeCode.ConfigDirs[0], "projects"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(cfg.Agents.ClaudeCode.ConfigDirs[0].Dir, "projects"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return cfg
@@ -171,7 +171,7 @@ func TestDaemonExportsNewTranscript(t *testing.T) {
 	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "pk", "sk"
 	cfg.UserID = "tester"
 	cfg.Export.FlushInterval = 100 * time.Millisecond
-	claudeDir := cfg.Agents.ClaudeCode.ConfigDirs[0]
+	claudeDir := cfg.Agents.ClaudeCode.ConfigDirs[0].Dir
 	if err := os.MkdirAll(filepath.Join(claudeDir, "projects"), 0o755); err != nil {
 		t.Fatal(err)
 	}

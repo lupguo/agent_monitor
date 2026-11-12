@@ -52,8 +52,21 @@ langfuse:
   environment: dev
 ```
 
-`agents.claude_code.config_dirs` 列出你在用的所有 Claude Code 配置目录。代码默认值只有 `[~/.claude]`；示例配置里写的是
-`[~/.claude, ~/.tclaude]`。如果你用 `CLAUDE_CONFIG_DIR` 指向了别的目录，必须把它加进这个列表，否则那些会话不会被采集。
+`agents.claude_code.config_dirs` 列出你在用的所有 Claude Code 配置目录，每项写明目录 `dir` 和客户端名 `client`：
+
+```yaml
+agents:
+  claude_code:
+    config_dirs:
+      - {dir: ~/.claude,  client: claude}
+      - {dir: ~/.tclaude, client: tclaude}
+```
+
+`client` 用来区分格式与 Claude Code 完全一致、只是名字不同的套壳客户端：该目录下的会话在 Langfuse 里会额外带 tag
+`client:<client>` 和 trace metadata `client`，`agent:claude-code` 不变。代码默认值只有 `{dir: ~/.claude, client: claude}`。
+如果你用 `CLAUDE_CONFIG_DIR` 指向了别的目录，必须把它加进这个列表，否则那些会话不会被采集。
+
+旧写法 `config_dirs: [~/.claude, ~/.tclaude]` 仍可读取，但这些目录没有客户端名、不会带 `client:` tag，守护进程启动时会在日志里提示。
 
 ### 3. 安装守护进程（launchd）
 
@@ -118,7 +131,7 @@ CLAUDE_CONFIG_DIR=~/.tclaude claude plugin install agent-monitor@agent-monitor
 ./bin/agent-monitor import --since 2026-11-01           # 只导入该日期之后修改过的文件
 ./bin/agent-monitor import --repo agent_monitor         # 只导入某个仓库
 ./bin/agent-monitor import --session <session-id>       # 只导入某个会话
-./bin/agent-monitor import --config-dir ~/.tclaude      # 指定配置目录（可重复）
+./bin/agent-monitor import --config-dir ~/.tclaude      # 指定配置目录（可重复；client 取配置里同一目录的值）
 ```
 
 已经上传过的 span 会被台账跳过，重复执行 import 是安全的；`--force` 会强制重传（Langfuse 中可能出现重复）。
@@ -144,6 +157,7 @@ langfuse:
 - **一轮对话 = 一个 trace**：根观测名为 `turn`，trace 名形如 `<repo>: <prompt 开头>`；下面挂着 Generation（以模型名命名，如
   `claude-opus-5-5`）、`tool:<工具名>`、`skill:<skill>`、`mcp:<server>/<tool>`、`agent:<子 Agent 类型>`。
 - **按仓库过滤**：在 Traces / Observations 里按 tag `repo:<仓库名>` 过滤；所有观测都带 `agent:claude-code`，
+  配置了 `client` 的目录还带 `client:<client>`（如 `client:claude` / `client:tclaude`，按客户端分开看用量时用它过滤），
   turn 根观测额外带本轮出现过的 `model:<m>`、`skill:<s>`、`mcp:<server>`。
 - **Sessions 视图**：同一个 Claude Code 会话（session id）的所有轮次聚合在一起，适合按时间顺序回放。
 - **Environment**：用配置里的 `environment`（如 `dev` / `prod`）区分来源。

@@ -2,13 +2,16 @@ package claudecode
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lupguo/agent_monitor/internal/adapter"
+	"github.com/lupguo/agent_monitor/internal/event"
 )
 
 func TestMatchAndSession(t *testing.T) {
-	a := New([]string{"/home/u/.claude"})
+	a := New([]Dir{{Path: "/home/u/.claude", Client: "claude"}})
 	if a.Name() != "claude-code" {
 		t.Errorf("Name() = %q", a.Name())
 	}
@@ -48,5 +51,43 @@ func TestParseHook(t *testing.T) {
 	}
 	if _, err := a.ParseHook([]byte("not json")); err == nil {
 		t.Error("ParseHook(not json) err = nil")
+	}
+}
+
+func TestParserClientFromConfigDir(t *testing.T) {
+	a := New([]Dir{
+		{Path: "/home/u/.claude", Client: "claude"},
+		{Path: "/home/u/.tclaude", Client: "tclaude"},
+		{Path: "/home/u/.legacy"}, // no client configured
+	})
+	cases := map[string]string{
+		"/home/u/.claude/projects/-tmp-repo/s1.jsonl":                      "claude",
+		"/home/u/.tclaude/projects/-tmp-repo/s1.jsonl":                     "tclaude",
+		"/home/u/.tclaude/projects/-tmp-repo/s1/subagents/agent-aa1.jsonl": "tclaude",
+		"/home/u/.legacy/projects/-tmp-repo/s1.jsonl":                      "",
+		"/elsewhere/.claude/projects/-tmp-repo/s1.jsonl":                   "",
+	}
+	for path, want := range cases {
+		p, err := a.NewParser(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture := mainFixture
+		if strings.Contains(path, "subagents") {
+			fixture = subFixture
+		}
+		var recs []event.Record
+		for i, line := range readLines(t, fixture) {
+			recs = append(recs, p.Feed(line, baseNow.Add(time.Duration(i)*10*time.Millisecond))...)
+		}
+		recs = append(recs, p.Flush()...)
+		if len(recs) == 0 {
+			t.Fatalf("%s: no records", path)
+		}
+		for _, r := range recs {
+			if r.Session.Client != want || r.Session.Agent != "claude-code" {
+				t.Errorf("%s: %s session = %+v, want client %q", path, r.Obs.Key, r.Session, want)
+			}
+		}
 	}
 }
