@@ -306,3 +306,11 @@ func TestDaemonNotifiesOnIdle(t *testing.T) {
 	cancel()
 	waitDone(t, done)
 }
+
+func TestClampTailChars(t *testing.T) {
+	for in, want := range map[int]int{100: 100, 1900: 1900, 5000: 1900} {
+		if got := clampTailChars(in); got != want {
+			t.Fatalf("clampTailChars(%d)=%d want %d", in, got, want)
+		}
+	}
+}

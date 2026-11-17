@@ -95,6 +95,9 @@ type SapaudeMsgs struct {
 // Missing lists the yaml names of required settings that are empty.
 func (s SapaudeMsgs) Missing() []string {
 	var out []string
+	if s.URL == "" {
+		out = append(out, "url")
+	}
 	if s.Token == "" {
 		out = append(out, "token")
 	}
@@ -205,6 +208,12 @@ func Load(path string) (*Config, error) {
 		if err := yaml.Unmarshal(data, c); err != nil {
 			return nil, fmt.Errorf("parse config %s: %w", path, err)
 		}
+	}
+	if c.SapaudeMsgs.TailChars <= 0 {
+		c.SapaudeMsgs.TailChars = 100
+	}
+	if c.SapaudeMsgs.Timeout <= 0 {
+		c.SapaudeMsgs.Timeout = 5 * time.Second
 	}
 	c.StateDir = expand(c.StateDir)
 	for i, d := range c.Agents.ClaudeCode.ConfigDirs {

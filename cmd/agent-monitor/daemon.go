@@ -107,7 +107,7 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger, waitLo
 	} else if m.Ready() {
 		client := notify.NewClient(m)
 		d.notif = &notify.Notifier{
-			TailChars: m.TailChars,
+			TailChars: clampTailChars(m.TailChars),
 			Names:     names.Name,
 			Excluded:  pipe.Excluded,
 			Redact:    pipe.Redact,
@@ -332,4 +332,12 @@ func newLogger(path, level string) (*slog.Logger, func(), error) {
 		lv = slog.LevelInfo
 	}
 	return slog.New(slog.NewTextHandler(f, &slog.HandlerOptions{Level: lv})), func() { f.Close() }, nil
+}
+
+// clampTailChars caps tail_chars at adapter.MaxReplyRunes-100. The hook cuts
+// replies at MaxReplyRunes runes before redaction; a secret straddling that
+// boundary could lose its prefix and evade redaction, so the tail must never
+// reach into the last 100 runes.
+func clampTailChars(n int) int {
+	return min(n, adapter.MaxReplyRunes-100)
 }

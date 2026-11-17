@@ -76,7 +76,7 @@ Claude Code 需要你介入时，守护进程可以把一条消息推到本机�
 - `elicitation_dialog`：MCP 弹出询问，约 6 秒无按键后触发；
 - `idle_prompt`：会话空闲等待输入，约 60 秒后触发。
 
-`Stop` / `SubagentStop` 不会推送。消息三行：标题（含项目名）、`📁 <cwd>`、最近一条助手消息的末尾 `tail_chars` 个字符（先脱敏）。
+`Stop` / `SubagentStop` 不会推送。消息三行：标题（含项目名）、`📁 <cwd>`、`idle_prompt` 为最近一条助手回复的末尾 `tail_chars` 个字符（若未记住回复则退回 Claude Code 的 message）；`permission_prompt` / `elicitation_dialog` 为 Claude Code 的 message（均先脱敏）。`tail_chars` 实际最大有效值为 1900。
 
 ```yaml
 sapaude-msgs:

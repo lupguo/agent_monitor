@@ -156,7 +156,7 @@ func TestLoadSapaudeMsgs(t *testing.T) {
 }
 
 func TestSapaudeMsgsReady(t *testing.T) {
-	full := SapaudeMsgs{Enabled: true, Token: "t", ChannelID: "c", MUID: 1}
+	full := SapaudeMsgs{Enabled: true, URL: "http://x", Token: "t", ChannelID: "c", MUID: 1}
 	noToken := full
 	noToken.Token = ""
 	disabled := full
@@ -169,7 +169,8 @@ func TestSapaudeMsgsReady(t *testing.T) {
 	}{
 		{"full", full, nil, true},
 		{"no token", noToken, []string{"token"}, false},
-		{"empty", SapaudeMsgs{}, []string{"token", "channel_id", "muid"}, false},
+		{"empty", SapaudeMsgs{}, []string{"url", "token", "channel_id", "muid"}, false},
+		{"no url", SapaudeMsgs{Token: "t", ChannelID: "c", MUID: 1}, []string{"url"}, false},
 		{"disabled", disabled, nil, false},
 	}
 	for _, tc := range tests {
@@ -182,5 +183,19 @@ func TestSapaudeMsgsReady(t *testing.T) {
 				t.Fatalf("Ready()=%v want %v", r, tc.ready)
 			}
 		})
+	}
+}
+
+func TestLoadSapaudeMsgsZeroValuesGetDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte("sapaude-msgs: {tail_chars: 0, timeout: 0s}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SapaudeMsgs.TailChars != 100 || c.SapaudeMsgs.Timeout != 5*time.Second {
+		t.Fatalf("SapaudeMsgs=%+v", c.SapaudeMsgs)
 	}
 }
