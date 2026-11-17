@@ -30,6 +30,7 @@ commands:
          [--session ID] [--dry-run] [--force]
                                    upload historical sessions
   status [--config P]              show daemon and spool status
+  notify test [--config P]         send a test message via sapaude-msgs
   version                          print the version
 `
 
@@ -48,6 +49,8 @@ func main() {
 		os.Exit(importMain(args))
 	case "status":
 		os.Exit(statusMain(args))
+	case "notify":
+		os.Exit(notifyMain(args, os.Stdout, os.Stderr))
 	case "version", "--version", "-v":
 		fmt.Println("agent-monitor", version)
 	case "help", "-h", "--help":

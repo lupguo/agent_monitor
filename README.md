@@ -14,7 +14,7 @@ agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude C
 
 | 路径 | 说明 |
 | --- | --- |
-| `cmd/agent-monitor` | 唯一的二进制：`daemon` / `hook` / `import` / `status` / `version` |
+| `cmd/agent-monitor` | 唯一的二进制：`daemon` / `hook` / `import` / `status` / `notify` / `version` |
 | `plugins/claude-code` | Claude Code 插件：注册 hook，调用 `bin/agent-monitor hook --agent claude-code` |
 | `.claude-plugin/marketplace.json` | 本仓库即一个插件市场，用于安装上面的插件 |
 | `configs/agent-monitor.example.yaml` | 配置样例 |
@@ -68,6 +68,36 @@ agents:
 
 旧写法 `config_dirs: [~/.claude, ~/.tclaude]` 仍可读取，但这些目录没有客户端名、不会带 `client:` tag，守护进程启动时会在日志里提示。
 
+### 介入通知（sapaude-msgs）
+
+Claude Code 需要你介入时，守护进程可以把一条消息推到本机的 sapaude-msgs 服务。只处理三类 `Notification`：
+
+- `permission_prompt`：需要授权工具调用，约 6 秒无按键后触发；
+- `elicitation_dialog`：MCP 弹出询问，约 6 秒无按键后触发；
+- `idle_prompt`：会话空闲等待输入，约 60 秒后触发。
+
+`Stop` / `SubagentStop` 不会推送。消息三行：标题（含项目名）、`📁 <cwd>`、最近一条助手消息的末尾 `tail_chars` 个字符（先脱敏）。
+
+```yaml
+sapaude-msgs:
+  enabled: true
+  url: http://127.0.0.1:8089/api/v1/messages
+  token: ""            # 填你自己的 token，不要提交到仓库
+  channel_id: ""
+  muid: 0
+  tail_chars: 100
+  timeout: 5s
+```
+
+推送由守护进程发出（hook 本身不发网络请求），所以需要守护进程在运行，而守护进程需要配好 Langfuse key。
+改完配置后执行 `./bin/agent-monitor daemon install` 重启守护进程。用下面的命令验证（发一条测试消息）：
+
+```bash
+./bin/agent-monitor notify test
+```
+
+未启用或缺少 `token` / `channel_id` / `muid` 时会提示 not ready 并以退出码 1 结束。
+
 ### 3. 安装守护进程（launchd）
 
 ```bash
@@ -108,7 +138,7 @@ CLAUDE_CONFIG_DIR=~/.tclaude claude plugin marketplace add "$PWD"
 CLAUDE_CONFIG_DIR=~/.tclaude claude plugin install agent-monitor@agent-monitor
 ```
 
-插件在 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`、`SubagentStop`、`SessionEnd` 上调用
+插件在 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Notification`、`Stop`、`SubagentStop`、`SessionEnd` 上调用
 `agent-monitor hook`，只负责“通知守护进程立即读取 transcript”，真正的数据仍来自 transcript 文件。
 从本地路径添加的市场，插件直接从仓库目录加载，`make plugin` 后新会话（或 `/reload-plugins`）即生效。
 注意：插件的 `bin/` 会被加入 Bash 工具的 `PATH`，所以会话里也能直接执行 `agent-monitor status`。
