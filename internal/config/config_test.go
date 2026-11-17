@@ -24,6 +24,10 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 	if got := c.Agents.ClaudeCode.ConfigDirs; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ConfigDirs=%+v", got)
 	}
+	wantMsgs := SapaudeMsgs{URL: "http://127.0.0.1:8089/api/v1/messages", TailChars: 100, Timeout: 5 * time.Second}
+	if c.SapaudeMsgs != wantMsgs {
+		t.Fatalf("SapaudeMsgs=%+v", c.SapaudeMsgs)
+	}
 }
 
 func TestLoadConfigDirsWithClient(t *testing.T) {
@@ -129,5 +133,54 @@ func TestMissingClients(t *testing.T) {
 	cc := ClaudeCode{ConfigDirs: []ConfigDir{{Dir: "/h/.claude", Client: "claude"}, {Dir: "/h/.legacy"}}}
 	if got := cc.MissingClients(); !reflect.DeepEqual(got, []string{"/h/.legacy"}) {
 		t.Fatalf("MissingClients = %v", got)
+	}
+}
+
+func TestLoadSapaudeMsgs(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	y := "sapaude-msgs: {enabled: true, token: t, channel_id: c, muid: 12345, tail_chars: 50}\n"
+	if err := os.WriteFile(p, []byte(y), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.SapaudeMsgs
+	if !m.Enabled || m.Token != "t" || m.ChannelID != "c" || m.MUID != 12345 || m.TailChars != 50 {
+		t.Fatalf("SapaudeMsgs=%+v", m)
+	}
+	if m.URL != "http://127.0.0.1:8089/api/v1/messages" {
+		t.Fatalf("URL=%q", m.URL)
+	}
+}
+
+func TestSapaudeMsgsReady(t *testing.T) {
+	full := SapaudeMsgs{Enabled: true, Token: "t", ChannelID: "c", MUID: 1}
+	noToken := full
+	noToken.Token = ""
+	disabled := full
+	disabled.Enabled = false
+	tests := []struct {
+		name    string
+		in      SapaudeMsgs
+		missing []string
+		ready   bool
+	}{
+		{"full", full, nil, true},
+		{"no token", noToken, []string{"token"}, false},
+		{"empty", SapaudeMsgs{}, []string{"token", "channel_id", "muid"}, false},
+		{"disabled", disabled, nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.in.Missing()
+			if len(got) != len(tc.missing) || (len(got) > 0 && !reflect.DeepEqual(got, tc.missing)) {
+				t.Fatalf("Missing()=%v want %v", got, tc.missing)
+			}
+			if r := tc.in.Ready(); r != tc.ready {
+				t.Fatalf("Ready()=%v want %v", r, tc.ready)
+			}
+		})
 	}
 }

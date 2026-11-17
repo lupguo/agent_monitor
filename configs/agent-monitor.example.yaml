@@ -38,5 +38,15 @@ daemon:
   idle_flush: 60m        # import: files touched more recently are treated as live (not flushed)
   startup_lookback: 24h  # scan window at start; also closes a file's open turn after this much idle
   rescan_interval: 10s
+# Push a notification to sapaude-msgs when Claude Code needs you
+# (permission prompt, idle prompt, elicitation dialog).
+sapaude-msgs:
+  enabled: false
+  url: http://127.0.0.1:8089/api/v1/messages
+  token: ""            # sent as "Authorization: Bearer <token>"
+  channel_id: ""
+  muid: 0              # recipient user id
+  tail_chars: 100      # keep only the last N chars of the assistant's last message
+  timeout: 5s
 state_dir: ~/.agent-monitor
 log_level: info

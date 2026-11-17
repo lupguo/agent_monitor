@@ -81,6 +81,35 @@ type Daemon struct {
 	RescanInterval  time.Duration `yaml:"rescan_interval"`
 }
 
+// SapaudeMsgs configures push notifications to the local sapaude-msgs service.
+type SapaudeMsgs struct {
+	Enabled   bool          `yaml:"enabled"`
+	URL       string        `yaml:"url"`
+	Token     string        `yaml:"token"`
+	ChannelID string        `yaml:"channel_id"`
+	MUID      int64         `yaml:"muid"`
+	TailChars int           `yaml:"tail_chars"`
+	Timeout   time.Duration `yaml:"timeout"`
+}
+
+// Missing lists the yaml names of required settings that are empty.
+func (s SapaudeMsgs) Missing() []string {
+	var out []string
+	if s.Token == "" {
+		out = append(out, "token")
+	}
+	if s.ChannelID == "" {
+		out = append(out, "channel_id")
+	}
+	if s.MUID == 0 {
+		out = append(out, "muid")
+	}
+	return out
+}
+
+// Ready reports whether notifications are enabled and fully configured.
+func (s SapaudeMsgs) Ready() bool { return s.Enabled && len(s.Missing()) == 0 }
+
 type Config struct {
 	Langfuse Langfuse `yaml:"langfuse"`
 	UserID   string   `yaml:"user_id"`
@@ -92,8 +121,11 @@ type Config struct {
 	Exclude  Exclude  `yaml:"exclude"`
 	Export   Export   `yaml:"export"`
 	Daemon   Daemon   `yaml:"daemon"`
-	StateDir string   `yaml:"state_dir"`
-	LogLevel string   `yaml:"log_level"`
+
+	SapaudeMsgs SapaudeMsgs `yaml:"sapaude-msgs"`
+
+	StateDir string `yaml:"state_dir"`
+	LogLevel string `yaml:"log_level"`
 }
 
 func home() string {
@@ -151,6 +183,7 @@ func defaults() *Config {
 	c.Redact.Enabled = true
 	c.Export = Export{BatchSize: 100, FlushInterval: time.Second, Timeout: 10 * time.Second, MaxSpool: 100000}
 	c.Daemon = Daemon{IdleFlush: time.Hour, StartupLookback: 24 * time.Hour, RescanInterval: 10 * time.Second}
+	c.SapaudeMsgs = SapaudeMsgs{URL: "http://127.0.0.1:8089/api/v1/messages", TailChars: 100, Timeout: 5 * time.Second}
 	c.StateDir = "~/.agent-monitor"
 	c.LogLevel = "info"
 	return c
