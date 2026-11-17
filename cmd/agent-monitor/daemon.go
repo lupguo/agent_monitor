@@ -17,6 +17,7 @@ import (
 	"github.com/lupguo/agent_monitor/internal/config"
 	"github.com/lupguo/agent_monitor/internal/event"
 	"github.com/lupguo/agent_monitor/internal/ipc"
+	"github.com/lupguo/agent_monitor/internal/notify"
 	"github.com/lupguo/agent_monitor/internal/pipeline"
 	"github.com/lupguo/agent_monitor/internal/repo"
 	"github.com/lupguo/agent_monitor/internal/sender"
@@ -48,6 +49,7 @@ type daemon struct {
 	watcher  *collector.Watcher
 	snd      *sender.Sender
 	roots    []string
+	notif    *notify.Notifier // nil when sapaude-msgs is off
 }
 
 func (d *daemon) match(path string) bool {
@@ -89,7 +91,8 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger, waitLo
 		return fmt.Errorf("open store: %w", err)
 	}
 	defer st.Close()
-	pipe, err := pipeline.New(cfg, repo.NewResolver().Name, repo.UserID(cfg.UserID))
+	names := repo.NewResolver()
+	pipe, err := pipeline.New(cfg, names.Name, repo.UserID(cfg.UserID))
 	if err != nil {
 		return fmt.Errorf("pipeline: %w", err)
 	}
@@ -99,6 +102,28 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger, waitLo
 			"fix", "use config_dirs: [{dir: <path>, client: <name>}]")
 	}
 	d := &daemon{cfg: cfg, log: log, adapters: agents.Enabled(cfg)}
+	if m := cfg.SapaudeMsgs; m.Enabled && !m.Ready() {
+		log.Warn("sapaude-msgs enabled but incomplete; notifications off", "missing", m.Missing())
+	} else if m.Ready() {
+		client := notify.NewClient(m)
+		d.notif = &notify.Notifier{
+			TailChars: m.TailChars,
+			Names:     names.Name,
+			Excluded:  pipe.Excluded,
+			Redact:    pipe.Redact,
+			Send: func(content string) {
+				go func() {
+					nctx, cancel := context.WithTimeout(context.Background(), m.Timeout)
+					defer cancel()
+					if _, _, err := client.Send(nctx, content); err != nil {
+						log.Warn("notify failed", "err", err)
+						return
+					}
+					log.Debug("notify sent")
+				}()
+			},
+		}
+	}
 	d.snd = &sender.Sender{
 		Store:     st,
 		Exporter:  langfuse.NewClient(cfg.Langfuse.Host, cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey, cfg.Export.Timeout),
@@ -222,6 +247,9 @@ func (d *daemon) handleSignal(s adapter.Signal) {
 	if s.Event == "drain" {
 		d.snd.Kick()
 		return
+	}
+	if d.notif != nil {
+		d.notif.Handle(s)
 	}
 	if s.Event == "SessionStart" && s.TranscriptPath != "" {
 		d.ensureWatched(s.TranscriptPath)

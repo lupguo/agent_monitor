@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -259,4 +261,48 @@ func TestWithin(t *testing.T) {
 			t.Errorf("within(%q,%q)=%v", c.path, c.dir, got)
 		}
 	}
+}
+
+func TestDaemonNotifiesOnIdle(t *testing.T) {
+	bodies := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Content string `json:"content"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies <- b.Content
+	}))
+	defer srv.Close()
+	cfg := daemonConfig(t)
+	cfg.SapaudeMsgs = config.SapaudeMsgs{Enabled: true, URL: srv.URL, Token: "t", ChannelID: "c", MUID: 1, TailChars: 100, Timeout: time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- runDaemon(ctx, cfg, discardLog, false) }()
+	waitUp(t, cfg.SocketPath(), done)
+
+	cwd := t.TempDir()
+	stop := adapter.Signal{Agent: "claude-code", Event: "Stop", SessionID: "s1", Cwd: cwd, LastAssistantMessage: "done X"}
+	if err := ipc.Send(cfg.SocketPath(), stop, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-bodies:
+		t.Fatalf("Stop must not notify, got %q", c)
+	case <-time.After(300 * time.Millisecond):
+	}
+	idle := adapter.Signal{Agent: "claude-code", Event: "Notification", SessionID: "s1", Cwd: cwd, NotificationType: "idle_prompt"}
+	if err := ipc.Send(cfg.SocketPath(), idle, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-bodies:
+		if !strings.HasPrefix(c, "✅ 等待你的输入 | ") || !strings.HasSuffix(c, "\ndone X") {
+			t.Fatalf("content = %q", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no notification received")
+	}
+	cancel()
+	waitDone(t, done)
 }
