@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lupguo/agent_monitor/internal/adapter"
 	"github.com/lupguo/agent_monitor/internal/event"
@@ -51,6 +52,32 @@ func TestParseHook(t *testing.T) {
 	}
 	if _, err := a.ParseHook([]byte("not json")); err == nil {
 		t.Error("ParseHook(not json) err = nil")
+	}
+}
+
+func TestParseHookNotification(t *testing.T) {
+	a := New(nil)
+	got, err := a.ParseHook([]byte(`{"session_id":"s1","cwd":"/r","hook_event_name":"Notification","notification_type":"idle_prompt","message":"Claude is waiting for your input"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := adapter.Signal{Agent: "claude-code", Event: "Notification", SessionID: "s1", Cwd: "/r", NotificationType: "idle_prompt", Message: "Claude is waiting for your input"}
+	if got != want {
+		t.Errorf("ParseHook = %+v, want %+v", got, want)
+	}
+}
+
+func TestParseHookStopReplyTail(t *testing.T) {
+	a := New(nil)
+	msg := strings.Repeat("好", 2500) + "END"
+	in := `{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"` + msg + `"}`
+	got, err := a.ParseHook([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got.LastAssistantMessage
+	if !utf8.ValidString(r) || utf8.RuneCountInString(r) != adapter.MaxReplyRunes || !strings.HasSuffix(r, "END") {
+		t.Errorf("tail wrong: runes=%d valid=%v", utf8.RuneCountInString(r), utf8.ValidString(r))
 	}
 }
 

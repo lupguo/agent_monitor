@@ -8,9 +8,15 @@ import (
 	"github.com/lupguo/agent_monitor/internal/event"
 )
 
-// Signal is a parsed hook notification.
+// MaxReplyRunes bounds how much of an assistant reply a hook forwards (the
+// tail is kept).
+const MaxReplyRunes = 2000
+
+// Signal is a parsed hook notification. It holds only strings so it stays
+// comparable.
 type Signal struct {
 	Agent, Event, SessionID, TranscriptPath, AgentTranscriptPath, Cwd, Reason string
+	NotificationType, Message, LastAssistantMessage                           string
 }
 
 // Parser turns transcript lines of one file into records.

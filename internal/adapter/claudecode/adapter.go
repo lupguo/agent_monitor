@@ -120,23 +120,33 @@ func (p *Parser) loadMeta() {
 
 func (a *claudeAdapter) ParseHook(stdin []byte) (adapter.Signal, error) {
 	var in struct {
-		SessionID           string `json:"session_id"`
-		TranscriptPath      string `json:"transcript_path"`
-		AgentTranscriptPath string `json:"agent_transcript_path"`
-		Cwd                 string `json:"cwd"`
-		HookEventName       string `json:"hook_event_name"`
-		Reason              string `json:"reason"`
+		SessionID            string `json:"session_id"`
+		TranscriptPath       string `json:"transcript_path"`
+		AgentTranscriptPath  string `json:"agent_transcript_path"`
+		Cwd                  string `json:"cwd"`
+		HookEventName        string `json:"hook_event_name"`
+		Reason               string `json:"reason"`
+		NotificationType     string `json:"notification_type"`
+		Message              string `json:"message"`
+		LastAssistantMessage string `json:"last_assistant_message"`
 	}
 	if err := json.Unmarshal(stdin, &in); err != nil {
 		return adapter.Signal{}, fmt.Errorf("claudecode: parse hook: %w", err)
 	}
+	reply := in.LastAssistantMessage
+	if r := []rune(reply); len(r) > adapter.MaxReplyRunes {
+		reply = string(r[len(r)-adapter.MaxReplyRunes:])
+	}
 	return adapter.Signal{
-		Agent:               agentName,
-		Event:               in.HookEventName,
-		SessionID:           in.SessionID,
-		TranscriptPath:      in.TranscriptPath,
-		AgentTranscriptPath: in.AgentTranscriptPath,
-		Cwd:                 in.Cwd,
-		Reason:              in.Reason,
+		Agent:                agentName,
+		Event:                in.HookEventName,
+		SessionID:            in.SessionID,
+		TranscriptPath:       in.TranscriptPath,
+		AgentTranscriptPath:  in.AgentTranscriptPath,
+		Cwd:                  in.Cwd,
+		Reason:               in.Reason,
+		NotificationType:     in.NotificationType,
+		Message:              in.Message,
+		LastAssistantMessage: reply,
 	}, nil
 }
