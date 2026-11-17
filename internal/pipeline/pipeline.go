@@ -40,7 +40,8 @@ func New(cfg *config.Config, names func(cwd string) string, userID string) (*Pip
 	return &Pipeline{cfg: cfg, names: names, userID: userID, red: red, paths: paths}, nil
 }
 
-func (p *Pipeline) excluded(repo, cwd string) bool {
+// Excluded reports whether the repo or cwd matches the exclude config.
+func (p *Pipeline) Excluded(repo, cwd string) bool {
 	for _, g := range p.cfg.Exclude.Repos {
 		if ok, _ := path.Match(g, repo); ok {
 			return true
@@ -81,7 +82,7 @@ func (p *Pipeline) Process(recs []event.Record) []event.Record {
 	for _, rec := range recs {
 		rec.Repo = p.names(rec.Session.Cwd)
 		rec.UserID = p.userID
-		if p.excluded(rec.Repo, rec.Session.Cwd) {
+		if p.Excluded(rec.Repo, rec.Session.Cwd) {
 			continue
 		}
 		meta := make(map[string]string, len(rec.Obs.Metadata))
@@ -120,3 +121,6 @@ func (p *Pipeline) Process(recs []event.Record) []event.Record {
 	}
 	return out
 }
+
+// Redact applies the configured secret redaction to s.
+func (p *Pipeline) Redact(s string) string { return p.red.Apply(s) }

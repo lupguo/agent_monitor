@@ -143,3 +143,17 @@ func TestRedactTraceNameAndStatus(t *testing.T) {
 		t.Errorf("short trace name = %q", out[1].TraceName)
 	}
 }
+
+func TestPipelineExportedHelpers(t *testing.T) {
+	cfg := &config.Config{Exclude: config.Exclude{Repos: []string{"secret"}}, Redact: config.Redact{Enabled: true}}
+	p, err := New(cfg, func(string) string { return "r" }, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Excluded("secret", "/x") {
+		t.Fatal("want excluded")
+	}
+	if got := p.Redact("x sk-ant-api03-aaaaaaaaaaaaaaaaaaaaaaaa"); got != "x [REDACTED:anthropic_key]" {
+		t.Fatalf("got %q", got)
+	}
+}
