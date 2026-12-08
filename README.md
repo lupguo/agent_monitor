@@ -1,6 +1,6 @@
 # agent-monitor
 
-agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude Code 的执行过程实时上报到 [Langfuse](https://langfuse.com)：
+agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude Code 和 Antigravity CLI（agy）的执行过程实时上报到 [Langfuse](https://langfuse.com)：
 每一轮对话、每次模型调用（Generation，含 token 用量）、每个工具 / Skill / MCP 调用、每个子 Agent 都会变成 Langfuse 里的一个观测，
 方便按仓库、会话、模型、工具做回放和统计。
 
@@ -10,12 +10,25 @@ agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude C
 - **只走 OTLP**：`POST {host}/api/public/otel/v1/traces`，兼容 Langfuse v3 / v4。
 - **默认脱敏 + 截断**：prompt、输出、工具输入输出先脱敏再按字符数截断（可在配置中调整）。
 
+## 架构
+
+![agent-monitor 架构](docs/images/architecture.png)
+
+- **数据源**：transcript 是主数据源（JSONL 追加写），hook 只是“门铃”——通知守护进程立即去读，挂了也不影响 Agent。
+- **守护进程**：`collector` 用 fsnotify 监听并增量读取（启动时重放最近 24h）→ `adapter` 把每种 Agent 的格式差异收敛成统一的
+  `event` 模型 → `pipeline` 做仓库识别、先脱敏后截断、生成确定性 ID → `store` 写 SQLite 队列和已导出台账（去重）→
+  `sink` 以 OTLP/HTTP 批量导出到 Langfuse，失败指数退避。
+- **触达**：hook 经 `ipc`（unix socket）送来的介入类通知，由 `notify` 推到 sapaude-msgs。
+- **CLI**：`import` 补导历史会话、`status` 查看队列与守护进程、`plugin` 一键安装 agy 插件，复用同一条解析与上报链路。
+- Codex 适配器为预留接口，尚未实现。
+
 ## 组成
 
 | 路径 | 说明 |
 | --- | --- |
-| `cmd/agent-monitor` | 唯一的二进制：`daemon` / `hook` / `import` / `status` / `notify` / `version` |
+| `cmd/agent-monitor` | 唯一的二进制：`daemon` / `hook` / `import` / `plugin` / `status` / `notify` / `version` |
 | `plugins/claude-code` | Claude Code 插件：注册 hook，调用 `bin/agent-monitor hook --agent claude-code` |
+| `internal/adapter/antigravity` | agy 适配器：解析 `~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript_full.jsonl` |
 | `.claude-plugin/marketplace.json` | 本仓库即一个插件市场，用于安装上面的插件 |
 | `configs/agent-monitor.example.yaml` | 配置样例 |
 | `deploy/langfuse-dev` | 本地 Langfuse v4（docker compose），见其 README |
@@ -76,7 +89,7 @@ Claude Code 需要你介入时，守护进程可以把一条消息推到本机�
 - `elicitation_dialog`：MCP 弹出询问，约 6 秒无按键后触发；
 - `idle_prompt`：会话空闲等待输入，约 60 秒后触发。
 
-`Stop` / `SubagentStop` 不会推送。消息三行：标题（含项目名）、`📁 <cwd>`、`idle_prompt` 为最近一条助手回复的末尾 `tail_chars` 个字符（若未记住回复则退回 Claude Code 的 message）；`permission_prompt` / `elicitation_dialog` 为 Claude Code 的 message（均先脱敏）。`tail_chars` 实际最大有效值为 1900。
+`Stop` / `SubagentStop` 不会推送。消息三行：标题（含项目名）、`📁 <cwd>`、`idle_prompt` 为最近一条助手回复的截取（若未记住回复则退回 Claude Code 的 message）；`permission_prompt` / `elicitation_dialog` 为 Claude Code 的 message（均先脱敏）。回复截取由两项配置决定：`reply_side` 取 `head`（最前）或 `tail`（最后，默认），`reply_chars` 为字符数（默认 100，实际最大有效值为 1900）。
 
 ```yaml
 sapaude-msgs:
@@ -85,7 +98,8 @@ sapaude-msgs:
   token: ""            # 填你自己的 token，不要提交到仓库
   channel_id: ""
   muid: 0
-  tail_chars: 100
+  reply_side: tail     # head = 最前 N 个字符，tail = 最后 N 个字符
+  reply_chars: 100
   timeout: 5s
 ```
 
@@ -143,6 +157,34 @@ CLAUDE_CONFIG_DIR=~/.tclaude claude plugin install agent-monitor@agent-monitor
 从本地路径添加的市场，插件直接从仓库目录加载，`make plugin` 后新会话（或 `/reload-plugins`）即生效。
 注意：插件的 `bin/` 会被加入 Bash 工具的 `PATH`，所以会话里也能直接执行 `agent-monitor status`。
 
+### 5. 安装 agy（Antigravity CLI）插件
+
+守护进程在运行、Langfuse key 已配置好之后，一条命令装上 agy 的 hook 插件：
+
+```bash
+./bin/agent-monitor plugin install antigravity     # 安装（重复执行即升级）
+./bin/agent-monitor plugin status antigravity      # 查看 agy、插件、守护进程状态
+./bin/agent-monitor plugin uninstall antigravity   # 卸载（不停止守护进程）
+```
+
+可选参数：`--config P`（配置文件，会写进插件的 hook 命令里）、`--agy PATH`（默认依次找 `PATH` 中的 `agy` 和 `~/.local/bin/agy`）。
+install 会在临时目录生成插件（`plugin.json`、`hooks.json`、复制当前的 `agent-monitor` 二进制），校验后交给 `agy plugin install`，
+再用 `agy plugin list` 核对已安装并启用，最后确认守护进程在运行。任何一步失败都会打印失败的步骤和原因，退出码为 1。
+升级 agent-monitor 后先 `./bin/agent-monitor daemon install` 重启守护进程，再重新执行 `plugin install`（插件里的二进制是安装时复制的）。
+
+插件只注册 `SessionStart`、`PostInvocation`、`PostToolUse`、`Stop`，hook 只通知守护进程去读 transcript，并向 agy 回复 `{}`。
+**不注册 `PreToolUse`**：agy 会把这个 hook 的空回复当成拒绝执行工具。agy 的 transcript 里没有工作目录，守护进程从 hook 拿到
+`conversationId → cwd` 后记录在 `~/.agent-monitor/antigravity-workspaces.json`（没装插件的历史会话退回 agy 的 `history.jsonl`，都没有时仓库名显示为 `.`）。
+
+配置项（默认值即可）：
+
+```yaml
+agents:
+  antigravity:
+    enabled: true
+    data_dir: ~/.gemini/antigravity-cli
+```
+
 ## 使用
 
 ### 查看状态
@@ -164,7 +206,7 @@ CLAUDE_CONFIG_DIR=~/.tclaude claude plugin install agent-monitor@agent-monitor
 ./bin/agent-monitor import --config-dir ~/.tclaude      # 指定配置目录（可重复；client 取配置里同一目录的值）
 ```
 
-已经上传过的 span 会被台账跳过，重复执行 import 是安全的；`--force` 会强制重传（Langfuse 中可能出现重复）。
+import 同时包含 agy 会话（`--config-dir` 只影响 Claude Code）。已经上传过的 span 会被台账跳过，重复执行 import 是安全的；`--force` 会强制重传（Langfuse 中可能出现重复）。
 守护进程在运行时 import 只负责入队，由守护进程上传；否则 import 自己上传并显示进度。
 
 ### 指向 CVM 上的 Langfuse
@@ -190,6 +232,13 @@ langfuse:
   配置了 `client` 的目录还带 `client:<client>`（如 `client:claude` / `client:tclaude`，按客户端分开看用量时用它过滤），
   turn 根观测额外带本轮出现过的 `model:<m>`、`skill:<s>`、`mcp:<server>`。
 - **Sessions 视图**：同一个 Claude Code 会话（session id）的所有轮次聚合在一起，适合按时间顺序回放。
+- **agy（Antigravity CLI）**：tag `agent:antigravity`、`client:agy`，结构与 Claude Code 相同。区别：
+  - 一次用户输入 = 一个 trace，直到下一次输入为止；后台任务完成、子 agent 回报后 agy 自动继续的循环也并入同一个 trace。
+    根观测 `turn` 在第一次循环结束时发出，之后的观测继续挂在它下面。
+  - 子 agent（`invoke_subagent`）是独立会话，在 Langfuse 里挂在父会话的 `tool:invoke_subagent` 下面，名为 `agent:<类型>`，
+    使用根会话的 session id；它是异步执行的，时间可能落在父轮次之外。
+  - Generation 的 token：`input` 不含缓存命中，缓存命中在 `cache_read_input_tokens`；agy 没有 cache_creation，记为 0。
+  - 读取 `…/skills/<name>/SKILL.md` 的 `read_file` 记为 `skill:<name>`；MCP 工具暂不区分，统一为 `tool:<名字>`。
 - **Environment**：用配置里的 `environment`（如 `dev` / `prod`）区分来源。
 - **用户**：`user_id` 为空时取 `git config --global user.email`，再退回 `$USER`。
 
