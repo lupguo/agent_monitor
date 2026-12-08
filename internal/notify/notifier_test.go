@@ -10,11 +10,11 @@ import (
 func newN(tail int) (*Notifier, *[]string) {
 	var sent []string
 	return &Notifier{
-		TailChars: tail,
-		Names:     func(string) string { return "proj" },
-		Excluded:  func(string, string) bool { return false },
-		Redact:    func(s string) string { return strings.ReplaceAll(s, "SECRET", "[R]") },
-		Send:      func(c string) { sent = append(sent, c) },
+		ReplyChars: tail,
+		Names:      func(string) string { return "proj" },
+		Excluded:   func(string, string) bool { return false },
+		Redact:     func(s string) string { return strings.ReplaceAll(s, "SECRET", "[R]") },
+		Send:       func(c string) { sent = append(sent, c) },
 	}, &sent
 }
 
@@ -47,6 +47,15 @@ func TestLastRunesMultibyte(t *testing.T) {
 	}
 }
 
+func TestFirstRunesMultibyte(t *testing.T) {
+	if got := FirstRunes("你好世界", 2); got != "你好…" {
+		t.Fatal(got)
+	}
+	if FirstRunes("ab", 5) != "ab" || FirstRunes("ab", 0) != "ab" {
+		t.Fatal("passthrough")
+	}
+}
+
 func TestNotifierIdleUsesReply(t *testing.T) {
 	n, sent := newN(100)
 	n.Handle(stop("s", "做完了，改了 3 个文件"))
@@ -61,6 +70,16 @@ func TestNotifierTail(t *testing.T) {
 	n.Handle(stop("s", strings.Repeat("a", 150)))
 	n.Handle(note("s", "idle_prompt", ""))
 	if got := third(t, *sent); got != "…"+strings.Repeat("a", 100) {
+		t.Fatal(got)
+	}
+}
+
+func TestNotifierHead(t *testing.T) {
+	n, sent := newN(5)
+	n.ReplySide = "head"
+	n.Handle(stop("s", "SECRET"+strings.Repeat("b", 100)))
+	n.Handle(note("s", "idle_prompt", ""))
+	if got := third(t, *sent); got != "[R]bb…" {
 		t.Fatal(got)
 	}
 }

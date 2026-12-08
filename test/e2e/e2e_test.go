@@ -71,6 +71,7 @@ func TestImportReachesLangfuse(t *testing.T) {
 	}
 	cfg.StateDir = filepath.Join(root, "state")
 	cfg.Agents.ClaudeCode.Enabled = true
+	cfg.Agents.Antigravity.Enabled = false
 	cfg.Agents.ClaudeCode.ConfigDirs = []config.ConfigDir{{Dir: claudeDir, Client: wantClient}}
 	cfg.Langfuse.Host, cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = host, pk, sk
 	cfg.Langfuse.Environment = "e2e"

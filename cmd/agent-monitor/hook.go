@@ -4,10 +4,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/lupguo/agent_monitor/internal/adapter"
+	"github.com/lupguo/agent_monitor/internal/adapter/antigravity"
 	"github.com/lupguo/agent_monitor/internal/adapter/claudecode"
 	"github.com/lupguo/agent_monitor/internal/agents"
 	"github.com/lupguo/agent_monitor/internal/config"
@@ -25,8 +27,35 @@ func hookAdapter(cfg *config.Config, agent string) adapter.Adapter {
 	switch agent {
 	case "claude-code":
 		return claudecode.New(agents.ClaudeDirs(cfg.Agents.ClaudeCode.ConfigDirs))
+	case antigravity.AgentName:
+		return antigravity.New(cfg.Agents.Antigravity.DataDir, nil)
 	}
 	return nil
+}
+
+// writeHookAck writes the reply agent expects on stdout. Antigravity reads
+// every hook's stdout as JSON and must get an empty object: a missing
+// "decision" would deny tool calls. Claude Code gets nothing.
+func writeHookAck(w io.Writer, agent string) {
+	if agent == antigravity.AgentName {
+		_, _ = io.WriteString(w, "{}\n")
+	}
+}
+
+// hookAgentArg returns the value of --agent/-agent in args without parsing
+// the other flags, so the reply is right even when flag parsing fails.
+func hookAgentArg(args []string) string {
+	for i, a := range args {
+		for _, p := range []string{"--agent", "-agent"} {
+			if a == p && i+1 < len(args) {
+				return args[i+1]
+			}
+			if v, ok := strings.CutPrefix(a, p+"="); ok {
+				return v
+			}
+		}
+	}
+	return ""
 }
 
 // runHook forwards one hook invocation to the daemon. If the daemon does not

@@ -29,6 +29,7 @@ func testConfig(t *testing.T) *config.Config {
 	}
 	cfg.StateDir = dir
 	cfg.Agents.ClaudeCode.ConfigDirs = []config.ConfigDir{{Dir: filepath.Join(dir, "claude"), Client: "claude"}}
+	cfg.Agents.Antigravity.DataDir = filepath.Join(dir, "agy")
 	return cfg
 }
 
@@ -108,5 +109,54 @@ func TestHookDelivers(t *testing.T) {
 	}
 	if spawned {
 		t.Fatal("spawned although daemon is running")
+	}
+}
+
+func TestHookAck(t *testing.T) {
+	var b strings.Builder
+	writeHookAck(&b, "antigravity")
+	if b.String() != "{}\n" {
+		t.Fatalf("antigravity ack %q", b.String())
+	}
+	b.Reset()
+	writeHookAck(&b, "claude-code")
+	if b.Len() != 0 {
+		t.Fatalf("claude-code ack %q", b.String())
+	}
+	for args, want := range map[string]string{
+		"--agent antigravity --config x": "antigravity",
+		"--config x -agent=antigravity":  "antigravity",
+		"--config x":                     "",
+		"--agent":                        "",
+	} {
+		if got := hookAgentArg(strings.Fields(args)); got != want {
+			t.Errorf("hookAgentArg(%q)=%q want %q", args, got, want)
+		}
+	}
+}
+
+func TestHookAntigravityDelivers(t *testing.T) {
+	cfg := testConfig(t)
+	got := make(chan adapter.Signal, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ipc.Serve(ctx, cfg.SocketPath(), func(s adapter.Signal) { got <- s }) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(2 * time.Second)
+	for !ipc.Ping(cfg.SocketPath(), 100*time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("server not up")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	in := `{"conversationId":"c1","cwd":"/w","hookEventName":"PostInvocation","transcriptPath":"/b/c1/.system_generated/logs/transcript_full.jsonl","workspacePaths":["/w"]}`
+	runHook(strings.NewReader(in), cfg, "antigravity", func() error { return nil })
+	select {
+	case s := <-got:
+		if s.Agent != "antigravity" || s.SessionID != "c1" || s.Cwd != "/w" || s.Event != "PostInvocation" {
+			t.Fatalf("got %+v", s)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("signal not delivered")
 	}
 }

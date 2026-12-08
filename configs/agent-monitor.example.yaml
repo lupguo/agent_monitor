@@ -13,6 +13,9 @@ agents:
     config_dirs:
       - {dir: ~/.claude, client: claude}
       - {dir: ~/.tclaude, client: tclaude}
+  antigravity:       # Antigravity CLI (agy); install its hooks with `agent-monitor plugin install antigravity`
+    enabled: true
+    data_dir: ~/.gemini/antigravity-cli
 truncate:          # runes; 0 = unlimited
   prompt: 4000
   assistant: 4000
@@ -46,7 +49,8 @@ sapaude-msgs:
   token: ""            # sent as "Authorization: Bearer <token>"
   channel_id: ""
   muid: 0              # recipient user id
-  tail_chars: 100      # keep only the last N chars of the assistant's last message
+  reply_side: tail     # head = first N chars of the last assistant reply, tail = last N chars
+  reply_chars: 100     # N (effective max 1900)
   timeout: 5s
 state_dir: ~/.agent-monitor
 log_level: info

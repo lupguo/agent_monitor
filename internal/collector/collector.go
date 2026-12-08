@@ -148,9 +148,14 @@ func (c *Collector) ImportFile(path string, flush bool) error {
 	}
 	if flush {
 		c.FlushFile(path)
-	} else {
-		delete(c.files, path)
+		return nil
 	}
+	if st := c.files[path]; st != nil {
+		if r, ok := st.parser.(adapter.Releaser); ok {
+			c.emit(r.Release())
+		}
+	}
+	delete(c.files, path)
 	return nil
 }
 

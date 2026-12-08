@@ -67,17 +67,22 @@ func TestParseHookNotification(t *testing.T) {
 	}
 }
 
-func TestParseHookStopReplyTail(t *testing.T) {
+func TestParseHookStopReplyHeadAndTail(t *testing.T) {
 	a := New(nil)
-	msg := strings.Repeat("好", 2500) + "END"
+	msg := "BEGIN" + strings.Repeat("好", 4500) + "END"
 	in := `{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"` + msg + `"}`
 	got, err := a.ParseHook([]byte(in))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := got.LastAssistantMessage
-	if !utf8.ValidString(r) || utf8.RuneCountInString(r) != adapter.MaxReplyRunes || !strings.HasSuffix(r, "END") {
-		t.Errorf("tail wrong: runes=%d valid=%v", utf8.RuneCountInString(r), utf8.ValidString(r))
+	if !utf8.ValidString(r) || utf8.RuneCountInString(r) != 2*adapter.MaxReplyRunes+3 ||
+		!strings.HasPrefix(r, "BEGIN") || !strings.HasSuffix(r, "END") {
+		t.Errorf("trim wrong: runes=%d valid=%v", utf8.RuneCountInString(r), utf8.ValidString(r))
+	}
+	short := strings.Repeat("好", 2*adapter.MaxReplyRunes)
+	if adapter.TrimReply(short) != short {
+		t.Error("reply within limit was trimmed")
 	}
 }
 

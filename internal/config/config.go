@@ -43,6 +43,13 @@ type ClaudeCode struct {
 	ConfigDirs []ConfigDir `yaml:"config_dirs"`
 }
 
+// Antigravity configures the Antigravity CLI (agy) adapter. DataDir is the
+// CLI's app data dir, holding brain/<conversationId>/… transcripts.
+type Antigravity struct {
+	Enabled bool   `yaml:"enabled"`
+	DataDir string `yaml:"data_dir"`
+}
+
 type Truncate struct {
 	Prompt     int `yaml:"prompt"`
 	Assistant  int `yaml:"assistant"`
@@ -83,13 +90,14 @@ type Daemon struct {
 
 // SapaudeMsgs configures push notifications to the local sapaude-msgs service.
 type SapaudeMsgs struct {
-	Enabled   bool          `yaml:"enabled"`
-	URL       string        `yaml:"url"`
-	Token     string        `yaml:"token"`
-	ChannelID string        `yaml:"channel_id"`
-	MUID      int64         `yaml:"muid"`
-	TailChars int           `yaml:"tail_chars"`
-	Timeout   time.Duration `yaml:"timeout"`
+	Enabled    bool          `yaml:"enabled"`
+	URL        string        `yaml:"url"`
+	Token      string        `yaml:"token"`
+	ChannelID  string        `yaml:"channel_id"`
+	MUID       int64         `yaml:"muid"`
+	ReplySide  string        `yaml:"reply_side"`  // "head" or "tail"
+	ReplyChars int           `yaml:"reply_chars"` // runes of the reply to keep
+	Timeout    time.Duration `yaml:"timeout"`
 }
 
 // Missing lists the yaml names of required settings that are empty.
@@ -117,7 +125,8 @@ type Config struct {
 	Langfuse Langfuse `yaml:"langfuse"`
 	UserID   string   `yaml:"user_id"`
 	Agents   struct {
-		ClaudeCode ClaudeCode `yaml:"claude_code"`
+		ClaudeCode  ClaudeCode  `yaml:"claude_code"`
+		Antigravity Antigravity `yaml:"antigravity"`
 	} `yaml:"agents"`
 	Truncate Truncate `yaml:"truncate"`
 	Redact   Redact   `yaml:"redact"`
@@ -182,11 +191,12 @@ func defaults() *Config {
 	c := &Config{}
 	c.Langfuse = Langfuse{Host: "http://localhost:3000", Environment: "dev"}
 	c.Agents.ClaudeCode = ClaudeCode{Enabled: true, ConfigDirs: []ConfigDir{{Dir: "~/.claude", Client: "claude"}}}
+	c.Agents.Antigravity = Antigravity{Enabled: true, DataDir: "~/.gemini/antigravity-cli"}
 	c.Truncate = Truncate{Prompt: 4000, Assistant: 4000, Thinking: 2000, ToolInput: 2000, ToolOutput: 2000}
 	c.Redact.Enabled = true
 	c.Export = Export{BatchSize: 100, FlushInterval: time.Second, Timeout: 10 * time.Second, MaxSpool: 100000}
 	c.Daemon = Daemon{IdleFlush: time.Hour, StartupLookback: 24 * time.Hour, RescanInterval: 10 * time.Second}
-	c.SapaudeMsgs = SapaudeMsgs{URL: "http://127.0.0.1:8089/api/v1/messages", TailChars: 100, Timeout: 5 * time.Second}
+	c.SapaudeMsgs = SapaudeMsgs{URL: "http://127.0.0.1:8089/api/v1/messages", ReplySide: "tail", ReplyChars: 100, Timeout: 5 * time.Second}
 	c.StateDir = "~/.agent-monitor"
 	c.LogLevel = "info"
 	return c
@@ -209,13 +219,21 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("parse config %s: %w", path, err)
 		}
 	}
-	if c.SapaudeMsgs.TailChars <= 0 {
-		c.SapaudeMsgs.TailChars = 100
+	switch c.SapaudeMsgs.ReplySide {
+	case "":
+		c.SapaudeMsgs.ReplySide = "tail"
+	case "head", "tail":
+	default:
+		return nil, fmt.Errorf("config %s: sapaude-msgs.reply_side must be head or tail, got %q", path, c.SapaudeMsgs.ReplySide)
+	}
+	if c.SapaudeMsgs.ReplyChars <= 0 {
+		c.SapaudeMsgs.ReplyChars = 100
 	}
 	if c.SapaudeMsgs.Timeout <= 0 {
 		c.SapaudeMsgs.Timeout = 5 * time.Second
 	}
 	c.StateDir = expand(c.StateDir)
+	c.Agents.Antigravity.DataDir = expand(c.Agents.Antigravity.DataDir)
 	for i, d := range c.Agents.ClaudeCode.ConfigDirs {
 		if d.Dir == "" {
 			return nil, fmt.Errorf("config %s: agents.claude_code.config_dirs[%d]: dir is required", path, i)
@@ -237,3 +255,9 @@ func Load(path string) (*Config, error) {
 func (c *Config) SocketPath() string { return filepath.Join(c.StateDir, "agent-monitor.sock") }
 func (c *Config) DBPath() string     { return filepath.Join(c.StateDir, "state.db") }
 func (c *Config) LogPath() string    { return filepath.Join(c.StateDir, "daemon.log") }
+
+// WorkspacesPath is where the daemon records the working directory of each
+// Antigravity conversation, learned from hook signals.
+func (c *Config) WorkspacesPath() string {
+	return filepath.Join(c.StateDir, "antigravity-workspaces.json")
+}

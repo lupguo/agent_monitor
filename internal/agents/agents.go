@@ -3,6 +3,7 @@ package agents
 
 import (
 	"github.com/lupguo/agent_monitor/internal/adapter"
+	"github.com/lupguo/agent_monitor/internal/adapter/antigravity"
 	"github.com/lupguo/agent_monitor/internal/adapter/claudecode"
 	"github.com/lupguo/agent_monitor/internal/config"
 )
@@ -12,6 +13,9 @@ func Enabled(cfg *config.Config) []adapter.Adapter {
 	var out []adapter.Adapter
 	if cfg.Agents.ClaudeCode.Enabled {
 		out = append(out, claudecode.New(ClaudeDirs(cfg.Agents.ClaudeCode.ConfigDirs)))
+	}
+	if ag := cfg.Agents.Antigravity; ag.Enabled {
+		out = append(out, antigravity.New(ag.DataDir, antigravity.LoadWorkspaces(cfg.WorkspacesPath())))
 	}
 	return out
 }

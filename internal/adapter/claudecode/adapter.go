@@ -133,10 +133,7 @@ func (a *claudeAdapter) ParseHook(stdin []byte) (adapter.Signal, error) {
 	if err := json.Unmarshal(stdin, &in); err != nil {
 		return adapter.Signal{}, fmt.Errorf("claudecode: parse hook: %w", err)
 	}
-	reply := in.LastAssistantMessage
-	if r := []rune(reply); len(r) > adapter.MaxReplyRunes {
-		reply = string(r[len(r)-adapter.MaxReplyRunes:])
-	}
+	reply := adapter.TrimReply(in.LastAssistantMessage)
 	return adapter.Signal{
 		Agent:                agentName,
 		Event:                in.HookEventName,

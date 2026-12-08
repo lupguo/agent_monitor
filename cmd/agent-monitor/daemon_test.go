@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/lupguo/agent_monitor/internal/adapter"
+	"github.com/lupguo/agent_monitor/internal/adapter/antigravity"
 	"github.com/lupguo/agent_monitor/internal/config"
 	"github.com/lupguo/agent_monitor/internal/ipc"
 	"github.com/lupguo/agent_monitor/internal/statedir"
@@ -274,7 +275,7 @@ func TestDaemonNotifiesOnIdle(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := daemonConfig(t)
-	cfg.SapaudeMsgs = config.SapaudeMsgs{Enabled: true, URL: srv.URL, Token: "t", ChannelID: "c", MUID: 1, TailChars: 100, Timeout: time.Second}
+	cfg.SapaudeMsgs = config.SapaudeMsgs{Enabled: true, URL: srv.URL, Token: "t", ChannelID: "c", MUID: 1, ReplySide: "tail", ReplyChars: 100, Timeout: time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -307,10 +308,65 @@ func TestDaemonNotifiesOnIdle(t *testing.T) {
 	waitDone(t, done)
 }
 
-func TestClampTailChars(t *testing.T) {
+func TestClampReplyChars(t *testing.T) {
 	for in, want := range map[int]int{100: 100, 1900: 1900, 5000: 1900} {
-		if got := clampTailChars(in); got != want {
-			t.Fatalf("clampTailChars(%d)=%d want %d", in, got, want)
+		if got := clampReplyChars(in); got != want {
+			t.Fatalf("clampReplyChars(%d)=%d want %d", in, got, want)
 		}
+	}
+}
+
+func TestDaemonExportsAntigravity(t *testing.T) {
+	fake := &fakeLangfuse{names: map[string]int{}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	cfg := testConfig(t)
+	cfg.Langfuse.Host = srv.URL
+	cfg.Langfuse.PublicKey, cfg.Langfuse.SecretKey = "pk", "sk"
+	cfg.Export.FlushInterval = 100 * time.Millisecond
+	cfg.Agents.ClaudeCode.Enabled = false
+	transcript := antigravity.TranscriptPath(cfg.Agents.Antigravity.DataDir, "c1")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runDaemon(ctx, cfg, discardLog, false) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ipc.Ping(cfg.SocketPath(), 100*time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("daemon not up")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	now := time.Now().UTC()
+	ts := func(sec int) string { return now.Add(time.Duration(sec) * time.Second).Format(time.RFC3339) }
+	lines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"` + ts(0) + `","content":"<USER_REQUEST>\nsay hi\n</USER_REQUEST>"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts(1) + `","model":"gemini-x","input_tokens":10,"cache_read_tokens":0,"output_tokens":3,"tool_calls":[{"name":"run_command","args":{"CommandLine":"echo hi"}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + ts(2) + `","content":"Command exited with code 0.\nhi"}`,
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts(3) + `","model":"gemini-x","input_tokens":5,"cache_read_tokens":10,"output_tokens":1,"content":"OK"}`,
+	}
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	if err := ipc.Send(cfg.SocketPath(), adapter.Signal{Agent: "antigravity", Event: "Stop", SessionID: "c1",
+		Cwd: cwd, TranscriptPath: transcript}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for !(fake.has("turn") && fake.has("tool:run_command") && fake.has("gemini-x")) {
+		if time.Now().After(deadline) {
+			fake.mu.Lock()
+			t.Fatalf("spans not exported in time; got %v", fake.names)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := antigravity.LoadWorkspaces(cfg.WorkspacesPath()).Get("c1"); got != cwd {
+		t.Fatalf("workspace recorded %q want %q", got, cwd)
 	}
 }

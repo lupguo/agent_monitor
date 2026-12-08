@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,9 +25,31 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 	if got := c.Agents.ClaudeCode.ConfigDirs; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ConfigDirs=%+v", got)
 	}
-	wantMsgs := SapaudeMsgs{URL: "http://127.0.0.1:8089/api/v1/messages", TailChars: 100, Timeout: 5 * time.Second}
+	wantMsgs := SapaudeMsgs{URL: "http://127.0.0.1:8089/api/v1/messages", ReplySide: "tail", ReplyChars: 100, Timeout: 5 * time.Second}
 	if c.SapaudeMsgs != wantMsgs {
 		t.Fatalf("SapaudeMsgs=%+v", c.SapaudeMsgs)
+	}
+	wantAgy := Antigravity{Enabled: true, DataDir: filepath.Join(home, ".gemini", "antigravity-cli")}
+	if c.Agents.Antigravity != wantAgy {
+		t.Fatalf("Antigravity=%+v", c.Agents.Antigravity)
+	}
+	if c.WorkspacesPath() != filepath.Join(home, ".agent-monitor", "antigravity-workspaces.json") {
+		t.Fatalf("WorkspacesPath=%q", c.WorkspacesPath())
+	}
+}
+
+func TestLoadAntigravity(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte("agents: {antigravity: {enabled: false, data_dir: ~/x}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Antigravity{Enabled: false, DataDir: filepath.Join(home, "x")}); c.Agents.Antigravity != want {
+		t.Fatalf("Antigravity=%+v", c.Agents.Antigravity)
 	}
 }
 
@@ -138,7 +161,7 @@ func TestMissingClients(t *testing.T) {
 
 func TestLoadSapaudeMsgs(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.yaml")
-	y := "sapaude-msgs: {enabled: true, token: t, channel_id: c, muid: 12345, tail_chars: 50}\n"
+	y := "sapaude-msgs: {enabled: true, token: t, channel_id: c, muid: 12345, reply_side: head, reply_chars: 50}\n"
 	if err := os.WriteFile(p, []byte(y), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +170,7 @@ func TestLoadSapaudeMsgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := c.SapaudeMsgs
-	if !m.Enabled || m.Token != "t" || m.ChannelID != "c" || m.MUID != 12345 || m.TailChars != 50 {
+	if !m.Enabled || m.Token != "t" || m.ChannelID != "c" || m.MUID != 12345 || m.ReplySide != "head" || m.ReplyChars != 50 {
 		t.Fatalf("SapaudeMsgs=%+v", m)
 	}
 	if m.URL != "http://127.0.0.1:8089/api/v1/messages" {
@@ -188,14 +211,24 @@ func TestSapaudeMsgsReady(t *testing.T) {
 
 func TestLoadSapaudeMsgsZeroValuesGetDefaults(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.yaml")
-	if err := os.WriteFile(p, []byte("sapaude-msgs: {tail_chars: 0, timeout: 0s}\n"), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte("sapaude-msgs: {reply_chars: 0, timeout: 0s}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.SapaudeMsgs.TailChars != 100 || c.SapaudeMsgs.Timeout != 5*time.Second {
+	if c.SapaudeMsgs.ReplySide != "tail" || c.SapaudeMsgs.ReplyChars != 100 || c.SapaudeMsgs.Timeout != 5*time.Second {
 		t.Fatalf("SapaudeMsgs=%+v", c.SapaudeMsgs)
+	}
+}
+
+func TestLoadSapaudeMsgsBadReplySide(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte("sapaude-msgs: {reply_side: middle}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "reply_side") {
+		t.Fatalf("err = %v", err)
 	}
 }

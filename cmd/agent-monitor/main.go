@@ -24,11 +24,13 @@ commands:
                                    run the daemon in the foreground; with
                                    --wait-lock wait for a running one to exit
   daemon install|uninstall|stop    manage the launchd agent
-  hook --agent claude-code [--config P]
+  hook --agent claude-code|antigravity [--config P]
                                    forward a hook event (reads stdin)
   import [--config P] [--config-dir D]... [--since YYYY-MM-DD] [--repo NAME]
          [--session ID] [--dry-run] [--force]
                                    upload historical sessions
+  plugin install|uninstall|status antigravity [--config P] [--agy PATH]
+                                   manage the agy (Antigravity CLI) hook plugin
   status [--config P]              show daemon and spool status
   notify test [--config P]         send a test message via sapaude-msgs
   version                          print the version
@@ -47,6 +49,8 @@ func main() {
 		os.Exit(daemonMain(args))
 	case "import":
 		os.Exit(importMain(args))
+	case "plugin":
+		os.Exit(pluginMain(args, os.Stdout, os.Stderr))
 	case "status":
 		os.Exit(statusMain(args))
 	case "notify":
@@ -61,10 +65,12 @@ func main() {
 	}
 }
 
-// hookMain always exits 0 and never writes output, whatever happens.
+// hookMain always exits 0 and writes nothing but the agent's expected
+// reply (see writeHookAck), whatever happens.
 func hookMain(args []string) {
 	defer func() {
 		_ = recover()
+		writeHookAck(os.Stdout, hookAgentArg(args))
 		os.Exit(0)
 	}()
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)

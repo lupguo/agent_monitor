@@ -107,10 +107,11 @@ func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger, waitLo
 	} else if m.Ready() {
 		client := notify.NewClient(m)
 		d.notif = &notify.Notifier{
-			TailChars: clampTailChars(m.TailChars),
-			Names:     names.Name,
-			Excluded:  pipe.Excluded,
-			Redact:    pipe.Redact,
+			ReplySide:  m.ReplySide,
+			ReplyChars: clampReplyChars(m.ReplyChars),
+			Names:      names.Name,
+			Excluded:   pipe.Excluded,
+			Redact:     pipe.Redact,
 			Send: func(content string) {
 				go func() {
 					nctx, cancel := context.WithTimeout(context.Background(), m.Timeout)
@@ -248,10 +249,16 @@ func (d *daemon) handleSignal(s adapter.Signal) {
 		d.snd.Kick()
 		return
 	}
-	if d.notif != nil {
+	// Notifications cover Claude Code only: its event names and reply text.
+	if d.notif != nil && s.Agent == "claude-code" {
 		d.notif.Handle(s)
 	}
-	if s.Event == "SessionStart" && s.TranscriptPath != "" {
+	for _, a := range d.adapters {
+		if o, ok := a.(adapter.SignalObserver); ok && a.Name() == s.Agent {
+			o.ObserveSignal(s)
+		}
+	}
+	if s.Event == "SessionStart" && s.TranscriptPath != "" && s.Agent == "claude-code" {
 		d.ensureWatched(s.TranscriptPath)
 	}
 	if s.TranscriptPath != "" {
@@ -334,10 +341,10 @@ func newLogger(path, level string) (*slog.Logger, func(), error) {
 	return slog.New(slog.NewTextHandler(f, &slog.HandlerOptions{Level: lv})), func() { f.Close() }, nil
 }
 
-// clampTailChars caps tail_chars at adapter.MaxReplyRunes-100. The hook cuts
-// replies at MaxReplyRunes runes before redaction; a secret straddling that
-// boundary could lose its prefix and evade redaction, so the tail must never
-// reach into the last 100 runes.
-func clampTailChars(n int) int {
+// clampReplyChars caps reply_chars at adapter.MaxReplyRunes-100. The hook
+// keeps MaxReplyRunes runes from each end of a long reply before redaction; a
+// secret straddling the cut could lose part of itself and evade redaction, so
+// the excerpt must never reach within 100 runes of the cut.
+func clampReplyChars(n int) int {
 	return min(n, adapter.MaxReplyRunes-100)
 }

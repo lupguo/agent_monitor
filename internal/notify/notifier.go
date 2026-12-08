@@ -7,6 +7,19 @@ const (
 	TitleAction = "🔔 需要你处理"
 )
 
+// FirstRunes returns s unchanged if n<=0 or s has at most n runes; otherwise
+// the first n runes followed by "…".
+func FirstRunes(s string, n int) string {
+	if n <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
 // LastRunes returns s unchanged if n<=0 or s has at most n runes; otherwise
 // "…" followed by the last n runes.
 func LastRunes(s string, n int) string {
@@ -28,11 +41,12 @@ func Format(title, project, cwd, body string) string {
 // Notifier turns hook signals into notification messages. Handle must be
 // called from a single goroutine; it takes no locks.
 type Notifier struct {
-	TailChars int
-	Names     func(cwd string) string
-	Excluded  func(repo, cwd string) bool
-	Redact    func(string) string
-	Send      func(content string) // caller makes this asynchronous
+	ReplySide  string // "head" keeps the first ReplyChars runes; otherwise the last
+	ReplyChars int
+	Names      func(cwd string) string
+	Excluded   func(repo, cwd string) bool
+	Redact     func(string) string
+	Send       func(content string) // caller makes this asynchronous
 
 	replies map[string]string // sessionID -> last assistant reply (untruncated)
 }
@@ -65,7 +79,7 @@ func (n *Notifier) Handle(s adapter.Signal) {
 		}
 		body := ""
 		if reply, ok := n.replies[s.SessionID]; ok && s.NotificationType == "idle_prompt" {
-			body = LastRunes(n.Redact(reply), n.TailChars)
+			body = n.excerpt(n.Redact(reply))
 		} else {
 			body = n.Redact(s.Message)
 		}
@@ -74,4 +88,11 @@ func (n *Notifier) Handle(s adapter.Signal) {
 		}
 		n.Send(Format(title, project, s.Cwd, body))
 	}
+}
+
+func (n *Notifier) excerpt(s string) string {
+	if n.ReplySide == "head" {
+		return FirstRunes(s, n.ReplyChars)
+	}
+	return LastRunes(s, n.ReplyChars)
 }
