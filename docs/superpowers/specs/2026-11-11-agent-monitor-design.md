@@ -36,9 +36,9 @@
 - 语言：Go（采集器、守护进程、上报、导入工具全部用 Go）。本机 go1.26.1。
 - 运行环境：macOS（开发者本机）。
 - 使用者：第一版只给开发者本人在自己的 Mac 上使用，本地编译、手写配置、本地安装插件；暂不考虑分发和多人发放 Key（实现者的决定）。
-- Langfuse 版本：CVM 上是 docker 部署的 Langfuse v3（`langfuse/langfuse-worker:3`），允许升级到最新稳定版，即 **v4**。v4 中旧的 `POST /api/public/ingestion` 已弃用：默认的 `events_only` 模式下，trace 和 observation 事件会被拒绝。**因此唯一写入通道是 OTLP/HTTP**（`/api/public/otel/v1/traces`，Basic Auth，并带 header `x-langfuse-ingestion-version: 4`）。OTLP 在 v3 上同样可用，所以 CVM 升级不阻塞开发。本地 colima 环境使用 v4。
-- Langfuse：正式环境是局域网 CVM 上已经在跑的自建实例；开发验证在 Mac 上用 colima + docker compose 起一套本地 Langfuse。
-- Claude Code 配置目录不止一个：本机同时存在 `~/.claude` 和 `~/.tclaude`（通过 `CLAUDE_CONFIG_DIR` 切换），必须支持多个根目录。
+- Langfuse 版本：远程服务器上是 docker 部署的 Langfuse v3（`langfuse/langfuse-worker:3`），允许升级到最新稳定版，即 **v4**。v4 中旧的 `POST /api/public/ingestion` 已弃用：默认的 `events_only` 模式下，trace 和 observation 事件会被拒绝。**因此唯一写入通道是 OTLP/HTTP**（`/api/public/otel/v1/traces`，Basic Auth，并带 header `x-langfuse-ingestion-version: 4`）。OTLP 在 v3 上同样可用，所以远程服务器升级不阻塞开发。本地 colima 环境使用 v4。
+- Langfuse：正式环境是局域网服务器 上已经在跑的自建实例；开发验证在 Mac 上用 colima + docker compose 起一套本地 Langfuse。
+- Claude Code 配置目录不止一个：本机同时存在 `~/.claude` 和 `~/.claude-work`（通过 `CLAUDE_CONFIG_DIR` 切换），必须支持多个根目录。
 - 多个 Agent 项目共用这台 Langfuse 服务。
 
 ## 4. 已决定的方案
@@ -81,7 +81,7 @@
 | Skill / MCP | **独立的 Span，名称稳定**，以支持逐次调用的对比（耗时、错误率、token）：MCP 工具调用的 Span 名为 `mcp:<server>/<tool>`；Skill 调用的 Span 名为 `skill:<name>`；普通工具名为 `tool:<ToolName>`。受 Skill / MCP 影响的 Generation 在 metadata 中带 `skill` / `mcp_server`（来自 `attributionSkill` / `attributionMcpServer`）。另外在 Trace 上加 tag `skill:<name>`、`mcp:<server>`，用来筛选轮次。（实现者的决定：命名一旦确定，后续改动就要重新导入，所以第一版就要固定下来） |
 | 子 Agent | `type=agent`，挂在父级 Task/Agent 工具调用之下，内部再嵌套自己的 Generation / 工具 Span；关联方式是 `subagents/*.meta.json` 中的 `toolUseId`；子 Agent transcript 的 `promptId` 与父轮次相同，所以 trace 由 `session_id + promptId` 确定 |
 | 用户 | `userId` = git email（取不到时用系统用户名） |
-| 环境 | `environment` = `dev`（colima 本地）/ `prod`（CVM） |
+| 环境 | `environment` = `dev`（colima 本地）/ `prod`（远程服务器） |
 
 **上下文处理**：Generation 的 input **只放本次调用相比上次新增的消息**，不放完整历史（否则数据量随轮数按平方增长）；在 metadata 中记录 `context_tokens = input + cache_read + cache_creation`，用于观察上下文膨胀。
 
@@ -140,7 +140,7 @@ CodeX 接入方式：实现 `adapter/codex`（解析 `~/.codex/sessions/**`，�
 
 ### 4.7 配置（示例字段）
 
-Langfuse host / public key / secret key / environment；监听的配置根目录列表（默认 `~/.claude`，可以追加 `~/.tclaude`）；各字段截断长度；脱敏开关与自定义规则；批量大小与刷新间隔；spool 上限；仓库名推导规则；日志级别。
+Langfuse host / public key / secret key / environment；监听的配置根目录列表（默认 `~/.claude`，可以追加 `~/.claude-work`）；各字段截断长度；脱敏开关与自定义规则；批量大小与刷新间隔；spool 上限；仓库名推导规则；日志级别。
 
 ## 5. 第一版范围（已确认）
 

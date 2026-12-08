@@ -49,11 +49,11 @@ v4 默认运行在 `events_only` 模式，旧的 `/api/public/traces`、`/api/pu
 会直接返回“not available … events_only mode”。实时读取请用 `GET /api/public/v2/observations?sessionId=…`
 （e2e 测试就是用它）。写入只走 OTLP：`POST /api/public/otel/v1/traces`。
 
-## 升级 CVM 上的 Langfuse 到 v4 的注意事项
+## 升级远程服务器上的 Langfuse 到 v4 的注意事项
 
 - **先备份**：Postgres（`pg_dump`）和 ClickHouse（`BACKUP DATABASE ... TO ...` 或直接快照数据卷）都要备份，确认能恢复再升级。
 - **ClickHouse 版本**：v4 需要 ClickHouse ≥ 25.12（官方 compose 当前用 `26.3.x`）；旧部署常见的 `24.x` 必须先升级。
 - 同步更新 web、worker（以及 ai-gateway，如有）为同一个 v4 镜像标签，再 `docker compose up -d`，等待迁移完成后检查
   `/api/public/health`。
-- 官方文件中所有标了 `# CHANGEME` 的密钥（`SALT`、`ENCRYPTION_KEY`、`NEXTAUTH_SECRET`、数据库 / Redis / MinIO 密码）在 CVM 上必须换成真实值，
+- 官方文件中所有标了 `# CHANGEME` 的密钥（`SALT`、`ENCRYPTION_KEY`、`NEXTAUTH_SECRET`、数据库 / Redis / MinIO 密码）在远程服务器上必须换成真实值，
   不要使用本目录的 override（它只适用于本地开发）。

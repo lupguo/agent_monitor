@@ -56,7 +56,7 @@ func TestLoadAntigravity(t *testing.T) {
 func TestLoadConfigDirsWithClient(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	p := filepath.Join(t.TempDir(), "c.yaml")
-	y := "agents:\n  claude_code:\n    config_dirs:\n      - {dir: ~/.claude, client: claude}\n      - dir: ~/.tclaude\n        client: tclaude\n"
+	y := "agents:\n  claude_code:\n    config_dirs:\n      - {dir: ~/.claude, client: claude}\n      - dir: ~/.claude-work\n        client: claude-work\n"
 	if err := os.WriteFile(p, []byte(y), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestLoadConfigDirsWithClient(t *testing.T) {
 	}
 	want := []ConfigDir{
 		{Dir: filepath.Join(home, ".claude"), Client: "claude"},
-		{Dir: filepath.Join(home, ".tclaude"), Client: "tclaude"},
+		{Dir: filepath.Join(home, ".claude-work"), Client: "claude-work"},
 	}
 	if got := c.Agents.ClaudeCode.ConfigDirs; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ConfigDirs=%+v", got)
@@ -75,7 +75,7 @@ func TestLoadConfigDirsWithClient(t *testing.T) {
 
 func TestLoadConfigDirWithoutClientDoesNotInheritDefault(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.yaml")
-	y := "agents:\n  claude_code:\n    config_dirs:\n      - {dir: /x/.tclaude}\n"
+	y := "agents:\n  claude_code:\n    config_dirs:\n      - {dir: /x/.claude-work}\n"
 	if err := os.WriteFile(p, []byte(y), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestLoadConfigDirWithoutClientDoesNotInheritDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []ConfigDir{{Dir: "/x/.tclaude"}}
+	want := []ConfigDir{{Dir: "/x/.claude-work"}}
 	if got := c.Agents.ClaudeCode.ConfigDirs; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ConfigDirs=%+v", got)
 	}
@@ -91,7 +91,7 @@ func TestLoadConfigDirWithoutClientDoesNotInheritDefault(t *testing.T) {
 
 func TestLoadConfigDirMissingDirFails(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.yaml")
-	y := "agents:\n  claude_code:\n    config_dirs:\n      - {client: tclaude}\n"
+	y := "agents:\n  claude_code:\n    config_dirs:\n      - {client: claude-work}\n"
 	if err := os.WriteFile(p, []byte(y), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestLoadConfigDirMissingDirFails(t *testing.T) {
 func TestLoadOverridesAndExpands(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	p := filepath.Join(t.TempDir(), "c.yaml")
-	y := "state_dir: ~/x\nagents:\n  claude_code:\n    config_dirs: [~/.claude, ~/.tclaude]\ntruncate:\n  prompt: 10\nexport:\n  flush_interval: 250ms\n"
+	y := "state_dir: ~/x\nagents:\n  claude_code:\n    config_dirs: [~/.claude, ~/.claude-work]\ntruncate:\n  prompt: 10\nexport:\n  flush_interval: 250ms\n"
 	if err := os.WriteFile(p, []byte(y), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestLoadOverridesAndExpands(t *testing.T) {
 		t.Fatalf("StateDir=%q", c.StateDir)
 	}
 	// legacy plain-string form: dirs without a client name
-	want := []ConfigDir{{Dir: filepath.Join(home, ".claude")}, {Dir: filepath.Join(home, ".tclaude")}}
+	want := []ConfigDir{{Dir: filepath.Join(home, ".claude")}, {Dir: filepath.Join(home, ".claude-work")}}
 	if got := c.Agents.ClaudeCode.ConfigDirs; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ConfigDirs=%+v", got)
 	}
@@ -144,9 +144,9 @@ func TestEnvOverridesKeys(t *testing.T) {
 }
 
 func TestResolveDirsKeepsConfiguredClient(t *testing.T) {
-	cc := ClaudeCode{ConfigDirs: []ConfigDir{{Dir: "/h/.claude", Client: "claude"}, {Dir: "/h/.tclaude", Client: "tclaude"}}}
-	got := cc.ResolveDirs([]string{"/h/.tclaude/", "/h/other"})
-	want := []ConfigDir{{Dir: "/h/.tclaude", Client: "tclaude"}, {Dir: "/h/other"}}
+	cc := ClaudeCode{ConfigDirs: []ConfigDir{{Dir: "/h/.claude", Client: "claude"}, {Dir: "/h/.claude-work", Client: "claude-work"}}}
+	got := cc.ResolveDirs([]string{"/h/.claude-work/", "/h/other"})
+	want := []ConfigDir{{Dir: "/h/.claude-work", Client: "claude-work"}, {Dir: "/h/other"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ResolveDirs = %+v, want %+v", got, want)
 	}

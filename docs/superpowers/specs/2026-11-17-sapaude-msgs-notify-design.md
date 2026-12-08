@@ -110,8 +110,8 @@ sapaude-msgs:
 
 - 通知依赖现有 daemon。daemon 目前在缺少 Langfuse key 时会拒绝启动，这一点不改：用户本来就在用 Langfuse，
   "不配 Langfuse 只用通知"不在本次范围内。README 里写明这一点。
-- 已验证的客户端：Claude Code 2.1.303，以及 tclaude 0.1.10（内核就是 Claude Code 2.1.303）。
-  tclaude 的 `Stop` 输入已实测带 `last_assistant_message`。
+- 已验证的客户端：Claude Code 2.1.303，以及另一个基于 Claude Code 2.1.303 的客户端。
+  后者的 `Stop` 输入已实测带 `last_assistant_message`。
 
 - hook 进程的约束不变：不新增网络调用，不输出，exit 0。
 - 改配置后需要重启 daemon（`daemon install`）才生效，与现有配置一致。

@@ -71,15 +71,15 @@ langfuse:
 agents:
   claude_code:
     config_dirs:
-      - {dir: ~/.claude,  client: claude}
-      - {dir: ~/.tclaude, client: tclaude}
+      - {dir: ~/.claude,      client: claude}
+      - {dir: ~/.claude-work, client: claude-work}
 ```
 
 `client` 用来区分格式与 Claude Code 完全一致、只是名字不同的套壳客户端：该目录下的会话在 Langfuse 里会额外带 tag
 `client:<client>` 和 trace metadata `client`，`agent:claude-code` 不变。代码默认值只有 `{dir: ~/.claude, client: claude}`。
 如果你用 `CLAUDE_CONFIG_DIR` 指向了别的目录，必须把它加进这个列表，否则那些会话不会被采集。
 
-旧写法 `config_dirs: [~/.claude, ~/.tclaude]` 仍可读取，但这些目录没有客户端名、不会带 `client:` tag，守护进程启动时会在日志里提示。
+旧写法 `config_dirs: [~/.claude, ~/.claude-work]` 仍可读取，但这些目录没有客户端名、不会带 `client:` tag，守护进程启动时会在日志里提示。
 
 ### 介入通知（sapaude-msgs）
 
@@ -136,7 +136,7 @@ launchd 以 `daemon --wait-lock` 启动，会等前一个进程释放 `daemon.lo
 
 ### 4. 安装 Claude Code 插件
 
-插件要在**每个**用到的 Claude Code 配置目录里各装一次（例如 `~/.claude` 和 `~/.tclaude`）。在 Claude Code 会话中：
+插件要在**每个**用到的 Claude Code 配置目录里各装一次（例如 `~/.claude` 和 `~/.claude-work`）。在 Claude Code 会话中：
 
 ```text
 /plugin marketplace add /path/to/agent_monitor
@@ -148,8 +148,8 @@ launchd 以 `daemon --wait-lock` 启动，会等前一个进程释放 `daemon.lo
 ```bash
 claude plugin marketplace add "$PWD"
 claude plugin install agent-monitor@agent-monitor
-CLAUDE_CONFIG_DIR=~/.tclaude claude plugin marketplace add "$PWD"
-CLAUDE_CONFIG_DIR=~/.tclaude claude plugin install agent-monitor@agent-monitor
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add "$PWD"
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install agent-monitor@agent-monitor
 ```
 
 插件在 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Notification`、`Stop`、`SubagentStop`、`SessionEnd` 上调用
@@ -203,25 +203,25 @@ agents:
 ./bin/agent-monitor import --since 2026-11-01           # 只导入该日期之后修改过的文件
 ./bin/agent-monitor import --repo agent_monitor         # 只导入某个仓库
 ./bin/agent-monitor import --session <session-id>       # 只导入某个会话
-./bin/agent-monitor import --config-dir ~/.tclaude      # 指定配置目录（可重复；client 取配置里同一目录的值）
+./bin/agent-monitor import --config-dir ~/.claude-work  # 指定配置目录（可重复；client 取配置里同一目录的值）
 ```
 
 import 同时包含 agy 会话（`--config-dir` 只影响 Claude Code）。已经上传过的 span 会被台账跳过，重复执行 import 是安全的；`--force` 会强制重传（Langfuse 中可能出现重复）。
 守护进程在运行时 import 只负责入队，由守护进程上传；否则 import 自己上传并显示进度。
 
-### 指向 CVM 上的 Langfuse
+### 指向远程服务器上的 Langfuse
 
 修改 `~/.agent-monitor/config.yaml`：
 
 ```yaml
 langfuse:
-  host: https://langfuse.example.com     # CVM 上 Langfuse 的地址
+  host: https://langfuse.example.com     # 远程服务器上 Langfuse 的地址
   public_key: pk-lf-...
   secret_key: sk-lf-...
   environment: prod
 ```
 
-然后重启守护进程：`./bin/agent-monitor daemon install`（会先卸载再加载）。CVM 升级到 v4 的注意事项见
+然后重启守护进程：`./bin/agent-monitor daemon install`（会先卸载再加载）。远程服务器升级到 v4 的注意事项见
 [deploy/langfuse-dev/README.md](deploy/langfuse-dev/README.md)。
 
 ## 在 Langfuse 中查看
@@ -229,7 +229,7 @@ langfuse:
 - **一轮对话 = 一个 trace**：根观测名为 `turn`，trace 名形如 `<repo>: <prompt 开头>`；下面挂着 Generation（以模型名命名，如
   `claude-opus-5-5`）、`tool:<工具名>`、`skill:<skill>`、`mcp:<server>/<tool>`、`agent:<子 Agent 类型>`。
 - **按仓库过滤**：在 Traces / Observations 里按 tag `repo:<仓库名>` 过滤；所有观测都带 `agent:claude-code`，
-  配置了 `client` 的目录还带 `client:<client>`（如 `client:claude` / `client:tclaude`，按客户端分开看用量时用它过滤），
+  配置了 `client` 的目录还带 `client:<client>`（如 `client:claude` / `client:claude-work`，按客户端分开看用量时用它过滤），
   turn 根观测额外带本轮出现过的 `model:<m>`、`skill:<s>`、`mcp:<server>`。
 - **Sessions 视图**：同一个 Claude Code 会话（session id）的所有轮次聚合在一起，适合按时间顺序回放。
 - **agy（Antigravity CLI）**：tag `agent:antigravity`、`client:agy`，结构与 Claude Code 相同。区别：

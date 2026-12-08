@@ -12,7 +12,7 @@ agents:
     # client tags each dir's sessions client:<client>, telling claude-code forks apart
     config_dirs:
       - {dir: ~/.claude, client: claude}
-      - {dir: ~/.tclaude, client: tclaude}
+      - {dir: ~/.claude-work, client: claude-work}
   antigravity:       # Antigravity CLI (agy); install its hooks with `agent-monitor plugin install antigravity`
     enabled: true
     data_dir: ~/.gemini/antigravity-cli

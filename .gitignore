@@ -4,3 +4,5 @@
 .superpowers/
 /plugins/claude-code/bin/
 .idea/
+.playwright-mcp/
+.env*

@@ -89,15 +89,15 @@ func TestParseHookStopReplyHeadAndTail(t *testing.T) {
 func TestParserClientFromConfigDir(t *testing.T) {
 	a := New([]Dir{
 		{Path: "/home/u/.claude", Client: "claude"},
-		{Path: "/home/u/.tclaude", Client: "tclaude"},
+		{Path: "/home/u/.claude-work", Client: "claude-work"},
 		{Path: "/home/u/.legacy"}, // no client configured
 	})
 	cases := map[string]string{
-		"/home/u/.claude/projects/-tmp-repo/s1.jsonl":                      "claude",
-		"/home/u/.tclaude/projects/-tmp-repo/s1.jsonl":                     "tclaude",
-		"/home/u/.tclaude/projects/-tmp-repo/s1/subagents/agent-aa1.jsonl": "tclaude",
-		"/home/u/.legacy/projects/-tmp-repo/s1.jsonl":                      "",
-		"/elsewhere/.claude/projects/-tmp-repo/s1.jsonl":                   "",
+		"/home/u/.claude/projects/-tmp-repo/s1.jsonl":                          "claude",
+		"/home/u/.claude-work/projects/-tmp-repo/s1.jsonl":                     "claude-work",
+		"/home/u/.claude-work/projects/-tmp-repo/s1/subagents/agent-aa1.jsonl": "claude-work",
+		"/home/u/.legacy/projects/-tmp-repo/s1.jsonl":                          "",
+		"/elsewhere/.claude/projects/-tmp-repo/s1.jsonl":                       "",
 	}
 	for path, want := range cases {
 		p, err := a.NewParser(path)

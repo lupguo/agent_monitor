@@ -122,17 +122,17 @@ func TestBuildTurnRootSpan(t *testing.T) {
 
 func TestBuildSpanClientTagAndMetadata(t *testing.T) {
 	r := genRecord()
-	r.Session.Client = "tclaude"
+	r.Session.Client = "claude-work"
 	s := BuildSpan(r, "dev")
 	var got []string
 	for _, v := range attrs(s)["langfuse.trace.tags"].GetArrayValue().GetValues() {
 		got = append(got, v.GetStringValue())
 	}
-	want := []string{"agent:claude-code", "repo:agent_monitor", "client:tclaude"}
+	want := []string{"agent:claude-code", "repo:agent_monitor", "client:claude-work"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("tags = %v, want %v", got, want)
 	}
-	if str(t, s, "langfuse.trace.metadata.client") != "tclaude" {
+	if str(t, s, "langfuse.trace.metadata.client") != "claude-work" {
 		t.Error("client metadata")
 	}
 	// the client must not change ids: traces stay where they were
