@@ -72,6 +72,10 @@ func (p *Pipeline) limit(c event.Category) int {
 		return t.ToolInput
 	case event.CategoryToolOutput:
 		return t.ToolOutput
+	case event.CategorySystem:
+		return t.System
+	case event.CategoryTools:
+		return t.Tools
 	}
 	return 0
 }

@@ -168,3 +168,54 @@ func TestEncode(t *testing.T) {
 		t.Error("hex span id")
 	}
 }
+
+func TestBuildRequestSpan(t *testing.T) {
+	r := genRecord()
+	r.Obs = event.Observation{
+		Kind: event.KindRequest, Key: "req:sh1", ParentKey: "turn:p1", Name: "request: m1",
+		Input:  []event.Part{{Role: "system", Category: event.CategorySystem, Text: "SYS"}},
+		Output: []event.Part{{Role: "tool", Category: event.CategoryTools, Text: `{"name":"Bash"}`}},
+		Metadata: map[string]string{
+			"tools_count": "1", "tools_names": "Bash", "system_chars": "3",
+			"shape_hash": "sh1", "request_model": "m1",
+		},
+	}
+	s := BuildSpan(r, "dev")
+	if str(t, s, "langfuse.observation.type") != "span" {
+		t.Errorf("type = %q", str(t, s, "langfuse.observation.type"))
+	}
+	if str(t, s, "langfuse.observation.input") != "SYS" {
+		t.Errorf("input = %q", str(t, s, "langfuse.observation.input"))
+	}
+	for k, want := range map[string]string{
+		"langfuse.trace.metadata.tools_count":       "1",
+		"langfuse.trace.metadata.tools_names":       "Bash",
+		"langfuse.trace.metadata.system_chars":      "3",
+		"langfuse.trace.metadata.shape_hash":        "sh1",
+		"langfuse.trace.metadata.request_model":     "m1",
+		"langfuse.observation.metadata.tools_count": "1",
+	} {
+		if got := str(t, s, k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	if !bytes.Equal(s.ParentSpanId, SpanID("claude-code", "s1", "turn:p1")) {
+		t.Error("parent")
+	}
+}
+
+func TestBuildSkillSpan(t *testing.T) {
+	r := genRecord()
+	r.Obs = event.Observation{
+		Kind: event.KindSkill, Key: "skill:u9", ParentKey: "turn:p1", Name: "skill: brainstorming",
+		Input:    []event.Part{{Role: "system", Category: event.CategorySystem, Text: "body"}},
+		Metadata: map[string]string{"skill": "brainstorming"},
+	}
+	s := BuildSpan(r, "dev")
+	if str(t, s, "langfuse.observation.type") != "span" || s.Name != "skill: brainstorming" {
+		t.Errorf("skill span = %q/%q", str(t, s, "langfuse.observation.type"), s.Name)
+	}
+	if str(t, s, "langfuse.observation.metadata.skill") != "brainstorming" {
+		t.Error("skill metadata")
+	}
+}

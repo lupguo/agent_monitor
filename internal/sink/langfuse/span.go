@@ -13,6 +13,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// requestTraceKeys are the request-span metadata keys Langfuse should show on
+// the trace itself.
+var requestTraceKeys = []string{"shape_hash", "request_model", "system_chars", "tools_count", "tools_names"}
+
 func strAttr(k, v string) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
 }
@@ -45,6 +49,8 @@ func BuildSpan(r event.Record, environment string) *tracepb.Span {
 		obsType = "generation"
 	case event.KindTool:
 		obsType = "tool"
+	case event.KindRequest, event.KindSkill:
+		obsType = "span"
 	}
 
 	tags := []string{"agent:" + r.Session.Agent, "repo:" + r.Repo}
@@ -101,6 +107,15 @@ func BuildSpan(r event.Record, environment string) *tracepb.Span {
 	sort.Strings(keys)
 	for _, k := range keys {
 		a = append(a, strAttr("langfuse.observation.metadata."+k, o.Metadata[k]))
+	}
+	// The request span also publishes its summary as trace metadata, where
+	// Langfuse shows it on the trace itself.
+	if o.Kind == event.KindRequest {
+		for _, k := range requestTraceKeys {
+			if v := o.Metadata[k]; v != "" {
+				a = append(a, strAttr("langfuse.trace.metadata."+k, v))
+			}
+		}
 	}
 
 	s := &tracepb.Span{

@@ -70,6 +70,12 @@ type Parser struct {
 	toolOrder    []string
 	toolNames    map[string]string
 
+	// Request shapes: the system prompt and tool definitions of each
+	// api-request-shape, and the "trace|key" pairs already emitted for them.
+	shapes     map[string]*shapeSpec
+	reqEmitted map[string]bool
+	seenBlobs  map[string]bool
+
 	turn *turnState // main files only
 
 	// sub-agent root
@@ -90,6 +96,9 @@ func newParser(agentID string) *Parser {
 		emittedGens: map[string]bool{},
 		tools:       map[string]*toolState{},
 		toolNames:   map[string]string{},
+		shapes:      map[string]*shapeSpec{},
+		reqEmitted:  map[string]bool{},
+		seenBlobs:   map[string]bool{},
 	}
 }
 
@@ -122,6 +131,12 @@ func (p *Parser) Feed(line []byte, now time.Time) []event.Record {
 		switch e.Type {
 		case "user":
 			out = append(out, p.handleUser(&e, t)...)
+		case "api-request-shape":
+			out = append(out, p.handleShape(&e)...)
+		case "api-request":
+			out = append(out, p.handleRequest(&e, t)...)
+		case "api-request-blob":
+			out = append(out, p.handleBlob(&e)...)
 		case "system":
 			if e.Subtype == "turn_duration" && p.turn != nil {
 				if e.DurationMs != nil {
@@ -402,7 +417,10 @@ func (p *Parser) handleUser(e *entry, t time.Time) []event.Record {
 		}
 		return out
 	}
-	if p.agentID != "" && !e.IsMeta {
+	if e.IsMeta {
+		return p.handleMeta(e, t)
+	}
+	if p.agentID != "" {
 		if text := contentText(m.Content); text != "" {
 			p.pendingInput = append(p.pendingInput, event.Part{Role: "user", Category: event.CategoryPrompt, Text: text})
 			if p.agentInput == "" {
@@ -445,7 +463,7 @@ func (p *Parser) startTurn(e *entry, t time.Time, prompt string) {
 		tags:     map[string]bool{},
 		metadata: md,
 	}
-	p.pendingInput = []event.Part{{Role: "user", Category: event.CategoryPrompt, Text: prompt}}
+	p.pendingInput = append([]event.Part{{Role: "user", Category: event.CategoryPrompt, Text: prompt}}, p.pendingInput...)
 }
 
 // ensureTurn opens an implicit turn in a main file when e needs one but none

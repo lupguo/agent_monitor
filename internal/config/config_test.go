@@ -232,3 +232,27 @@ func TestLoadSapaudeMsgsBadReplySide(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestTruncateSystemAndToolsDefaultUnlimited(t *testing.T) {
+	c, err := Load("/nonexistent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Truncate.System != 0 || c.Truncate.Tools != 0 {
+		t.Fatalf("system=%d tools=%d, want 0/0", c.Truncate.System, c.Truncate.Tools)
+	}
+}
+
+func TestLoadTruncateSystemAndTools(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte("truncate: {system: 100, tools: 200}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Truncate.System != 100 || c.Truncate.Tools != 200 {
+		t.Fatalf("system=%d tools=%d", c.Truncate.System, c.Truncate.Tools)
+	}
+}

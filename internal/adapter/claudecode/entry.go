@@ -4,27 +4,36 @@ import "encoding/json"
 
 // entry is one transcript line. Only fields the parser uses are decoded.
 type entry struct {
-	Type                 string          `json:"type"`
-	Subtype              string          `json:"subtype"`
-	UUID                 string          `json:"uuid"`
-	PromptID             string          `json:"promptId"`
-	SessionID            string          `json:"sessionId"`
-	Cwd                  string          `json:"cwd"`
-	GitBranch            string          `json:"gitBranch"`
-	Version              string          `json:"version"`
-	Timestamp            string          `json:"timestamp"`
-	IsMeta               bool            `json:"isMeta"`
-	IsSidechain          bool            `json:"isSidechain"`
-	IsCompactSummary     bool            `json:"isCompactSummary"`
-	ToolUseResult        json.RawMessage `json:"toolUseResult"`
-	Message              *message        `json:"message"`
-	DurationMs           *int64          `json:"durationMs"`
-	RequestedModel       string          `json:"requestedModel"`
-	AttributionSkill     string          `json:"attributionSkill"`
-	AttributionMcpServer string          `json:"attributionMcpServer"`
-	Entrypoint           string          `json:"entrypoint"`
-	PermissionMode       string          `json:"permissionMode"`
-	PromptSource         string          `json:"promptSource"`
+	Type             string          `json:"type"`
+	Subtype          string          `json:"subtype"`
+	UUID             string          `json:"uuid"`
+	PromptID         string          `json:"promptId"`
+	SessionID        string          `json:"sessionId"`
+	Cwd              string          `json:"cwd"`
+	GitBranch        string          `json:"gitBranch"`
+	Version          string          `json:"version"`
+	Timestamp        string          `json:"timestamp"`
+	IsMeta           bool            `json:"isMeta"`
+	IsSidechain      bool            `json:"isSidechain"`
+	IsCompactSummary bool            `json:"isCompactSummary"`
+	ToolUseResult    json.RawMessage `json:"toolUseResult"`
+	Message          *message        `json:"message"`
+	// api-request-shape: the system prompt and tool definitions of a shape.
+	Shape     json.RawMessage `json:"shape"`
+	ShapeHash string          `json:"shapeHash"`
+	// api-request: one sent request; ShapeHash links it to its shape.
+	ID          string         `json:"id"`
+	QuerySource string         `json:"querySource"`
+	Params      *requestParams `json:"params"`
+	// api-request-blob: a message body referenced by a request tail.
+	Hash                 string `json:"hash"`
+	DurationMs           *int64 `json:"durationMs"`
+	RequestedModel       string `json:"requestedModel"`
+	AttributionSkill     string `json:"attributionSkill"`
+	AttributionMcpServer string `json:"attributionMcpServer"`
+	Entrypoint           string `json:"entrypoint"`
+	PermissionMode       string `json:"permissionMode"`
+	PromptSource         string `json:"promptSource"`
 }
 
 type message struct {
@@ -34,6 +43,15 @@ type message struct {
 	Content    json.RawMessage `json:"content"`
 	StopReason string          `json:"stop_reason"`
 	Usage      *usage          `json:"usage"`
+}
+
+// requestParams are the model parameters of one api-request.
+type requestParams struct {
+	Model        string          `json:"model"`
+	MaxTokens    int             `json:"max_tokens"`
+	Thinking     json.RawMessage `json:"thinking"`
+	Betas        []string        `json:"betas"`
+	OutputConfig json.RawMessage `json:"output_config"`
 }
 
 type usage struct {

@@ -13,6 +13,11 @@ const (
 	CategoryThinking   Category = "thinking"
 	CategoryToolInput  Category = "tool_input"
 	CategoryToolOutput Category = "tool_output"
+	// CategorySystem is injected system context: the system prompt, hook
+	// context and skill bodies that Claude Code sends as messages.
+	CategorySystem Category = "system"
+	// CategoryTools is a tool definition sent with a request.
+	CategoryTools Category = "tools"
 )
 
 // Part is one piece of observation input or output.
@@ -30,6 +35,11 @@ const (
 	KindGeneration Kind = "generation"
 	KindTool       Kind = "tool"
 	KindAgent      Kind = "agent"
+	// KindRequest carries the system prompt and tool definitions of one
+	// request shape; duplicated shapes are emitted once per trace.
+	KindRequest Kind = "request"
+	// KindSkill is a skill body injected into the conversation.
+	KindSkill Kind = "skill"
 )
 
 // Observation is one span: a turn root, an LLM generation, a tool call, or a

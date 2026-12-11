@@ -157,3 +157,42 @@ func TestPipelineExportedHelpers(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestTruncateSystemAndTools(t *testing.T) {
+	cfg := &config.Config{Redact: config.Redact{Enabled: true}, Truncate: config.Truncate{System: 10, Tools: 10}}
+	p, err := New(cfg, func(string) string { return "r" }, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []event.Record{{Obs: event.Observation{
+		Input:  []event.Part{{Category: event.CategorySystem, Text: strings.Repeat("系", 20)}},
+		Output: []event.Part{{Category: event.CategoryTools, Text: strings.Repeat("t", 20)}},
+	}}}
+	out := p.Process(in)
+	if got := out[0].Obs.Input[0].Text; !strings.Contains(got, "…[truncated 10 chars]…") {
+		t.Errorf("system = %q", got)
+	}
+	if got := out[0].Obs.Output[0].Text; !strings.Contains(got, "…[truncated 10 chars]…") {
+		t.Errorf("tools = %q", got)
+	}
+	if out[0].Obs.Metadata["truncated_system"] != "20" || out[0].Obs.Metadata["truncated_tools"] != "20" {
+		t.Errorf("metadata = %v", out[0].Obs.Metadata)
+	}
+}
+
+func TestSystemAndToolsUnlimitedByDefault(t *testing.T) {
+	cfg := &config.Config{Redact: config.Redact{Enabled: true}}
+	p, err := New(cfg, func(string) string { return "r" }, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("x", 1000)
+	in := []event.Record{{Obs: event.Observation{
+		Input:  []event.Part{{Category: event.CategorySystem, Text: text}},
+		Output: []event.Part{{Category: event.CategoryTools, Text: text}},
+	}}}
+	out := p.Process(in)
+	if out[0].Obs.Input[0].Text != text || out[0].Obs.Output[0].Text != text {
+		t.Error("default must not truncate system/tools")
+	}
+}

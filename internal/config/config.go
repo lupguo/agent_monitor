@@ -56,6 +56,10 @@ type Truncate struct {
 	Thinking   int `yaml:"thinking"`
 	ToolInput  int `yaml:"tool_input"`
 	ToolOutput int `yaml:"tool_output"`
+	// System and Tools default to 0 (unlimited): the system prompt and tool
+	// definitions are reported in full unless the user lowers them.
+	System int `yaml:"system"`
+	Tools  int `yaml:"tools"`
 }
 
 type RedactRule struct {
