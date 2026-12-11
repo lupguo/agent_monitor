@@ -1,56 +1,100 @@
-# agent-monitor example config (~/.agent-monitor/config.yaml). Values shown are defaults
-# except config_dirs. Env LANGFUSE_HOST / LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY override.
+# agent-monitor 配置示例
+#
+# 用法：
+#   mkdir -p ~/.agent-monitor
+#   cp configs/agent-monitor.example.yaml ~/.agent-monitor/config.yaml
+#   chmod 600 ~/.agent-monitor/config.yaml
+#
+# 约定：下面每个值都注明「类型 / 默认值 / 作用」。注释里写的默认值是代码内置默认；
+# 配置里显式写出的值会覆盖默认。环境变量 LANGFUSE_HOST / LANGFUSE_PUBLIC_KEY /
+# LANGFUSE_SECRET_KEY 优先级最高，会覆盖本文件里的同名项。
+
+# ── Langfuse 连接 ────────────────────────────────────────────────────────────
 langfuse:
-  host: http://localhost:3000
-  public_key: ""
-  secret_key: ""
-  environment: dev
-user_id: ""
+  host: http://localhost:3000        # string / 默认 http://localhost:3000；Langfuse 地址（本地 deploy/langfuse-dev 或云端）
+  public_key: ""                     # string / 无默认；Langfuse 项目的 public key，必填
+  secret_key: ""                      # string / 无默认；Langfuse 项目的 secret key，必填（不要提交到仓库）
+  environment: dev                   # string / 默认 dev；写入 langfuse.environment，用来区分 dev/prod 等来源
+
+# ── 用户标识 ────────────────────────────────────────────────────────────────
+user_id: ""                          # string / 默认空；Langfuse 的 user id。为空时依次取 git config --global user.email、$USER
+
+# ── Agent 数据源 ────────────────────────────────────────────────────────────
 agents:
+  # Claude Code（含格式相同的套壳客户端）。数据只读 transcript，不改 Claude Code。
   claude_code:
-    enabled: true
-    # client tags each dir's sessions client:<client>, telling claude-code forks apart
-    config_dirs:
+    enabled: true                    # bool / 默认 true；关闭后不再采集 Claude Code
+    config_dirs:                     # 列出你在用的所有 Claude Code 配置目录
+      # dir: 配置目录（其下有 projects/**.jsonl）；client: 客户端名，用于 tag client:<name>
       - {dir: ~/.claude, client: claude}
-      - {dir: ~/.claude-work, client: claude-work}
-  antigravity:       # Antigravity CLI (agy); install its hooks with `agent-monitor plugin install antigravity`
-    enabled: true
-    data_dir: ~/.gemini/antigravity-cli
-truncate:          # runes; 0 = unlimited
-  prompt: 4000
-  assistant: 4000
-  thinking: 2000
-  tool_input: 2000
-  tool_output: 2000
+      # 如果你用 CLAUDE_CONFIG_DIR 指向别的目录（如 ~/.claude-work、~/.tclaude），必须加进来，
+      # 否则那些会话不会被采集。
+      - {dir: ~/.tclaude, client: tclaude}
+      # 兼容旧写法：也可以写纯路径 `- ~/.claude-work`，但这种目录没有 client 名、不会带 client: tag。
+
+  # Antigravity CLI（agy）。数据来自 brain/<conversationId>/.system_generated/logs/transcript_full.jsonl
+  antigravity:
+    enabled: true                    # bool / 默认 true；关闭后不再采集 agy
+    data_dir: ~/.gemini/antigravity-cli  # string / 默认 ~/.gemini/antigravity-cli；agy 的应用数据目录（其下有 brain/）
+
+  # Grok CLI。数据来自 sessions/<URL编码的cwd>/<会话id>/updates.jsonl
+  grok:
+    enabled: true                    # bool / 默认 true；关闭后不再采集 grok
+    data_dir: ~/.grok                 # string / 默认 ~/.grok；grok 的 home（其下有 sessions/），也可用 GROK_HOME
+
+# ── 内容截断（单位：rune / 字符；0 = 不截断）──────────────────────────────
+# 先脱敏再截断：密钥不会因为截断被切一半而残留。截断会保留头 2/3 + 尾 1/3，并写入
+# langfuse.observation.metadata.truncated_<类别> = 原始长度。
+truncate:
+  prompt: 4000        # 用户提示词
+  assistant: 4000     # 模型回复正文
+  thinking: 2000      # 思考过程
+  tool_input: 2000    # 工具调用参数
+  tool_output: 2000   # 工具返回结果（Bash/Read 等经常很大，建议保留上限）
+  system: 0           # 每个请求的 system prompt（Claude Code 的 request span），默认全量
+  tools: 0            # 每个请求的工具定义（56 个工具约 10 万字符），默认全量；
+                      # 想控体积可设 20000 之类，只保留每个工具定义的头尾
+
+# ── 脱敏 ────────────────────────────────────────────────────────────────────
 redact:
-  enabled: true
-  disable_builtin: []
-  extra: []        # - {name: internal-token, pattern: "tok_[a-z0-9]+", replace: "[REDACTED]"}
-# exclude:
-#   repos: [private-repo]
-#   paths: [~/secret-project]
+  enabled: true                      # bool / 默认 true；关闭后不脱敏（不建议）
+  disable_builtin: []                # []string / 默认空；禁用内置规则，可选：
+                                     # private_key / anthropic_key / langfuse_key / openai_key /
+                                     # github_token / aws_access_key / jwt / kv_secret
+  extra: []                          # 自定义规则，按顺序追加；replace 为空时替换为 [REDACTED:<name>]
+  # - {name: internal-token, pattern: "tok_[a-z0-9]+", replace: "[REDACTED]"}
+
+# ── 采集排除 ────────────────────────────────────────────────────────────────
 exclude:
-  repos: []
-  paths: []
+  repos: []                          # []string / 默认空；按仓库名（glob）排除，如 [private-repo]
+  paths: []                          # []string / 默认空；按 cwd 排除，支持 ~ 和 **，如 [~/secret-project]
+
+# ── 导出到 Langfuse ────────────────────────────────────────────────────────
 export:
-  batch_size: 100
-  flush_interval: 1s
-  timeout: 10s
-  max_spool: 100000
+  batch_size: 100                    # int / 默认 100；每个 OTLP 批次的 span 数
+  flush_interval: 1s                 # duration / 默认 1s；攒批最长等待
+  timeout: 10s                       # duration / 默认 10s；单次 OTLP 请求超时
+  max_spool: 100000                  # int / 默认 100000；本地 SQLite 队列上限，满了丢最旧的
+
+# ── 守护进程 ────────────────────────────────────────────────────────────────
 daemon:
-  idle_flush: 60m        # import: files touched more recently are treated as live (not flushed)
-  startup_lookback: 24h  # scan window at start; also closes a file's open turn after this much idle
-  rescan_interval: 10s
-# Push a notification to sapaude-msgs when Claude Code needs you
-# (permission prompt, idle prompt, elicitation dialog).
+  idle_flush: 60m                    # duration / 默认 1h；import 时，mtime 新于该值的文件视为「进行中」，不强制收尾
+  startup_lookback: 24h              # duration / 默认 24h；启动时回扫窗口；文件空闲超过该时长后关闭未完成的 turn
+  rescan_interval: 10s               # duration / 默认 10s；兜底扫描间隔（fsnotify 之外）
+
+# ── 介入通知（sapaude-msgs）────────────────────────────────────────────────
+# 只处理 Notification 的三类：permission_prompt（约 6s 无按键）、
+# elicitation_dialog（MCP 询问，约 6s）、idle_prompt（空闲约 60s）。Stop/SubagentStop 不推送。
 sapaude-msgs:
-  enabled: false
-  url: http://127.0.0.1:8089/api/v1/messages
-  token: ""            # sent as "Authorization: Bearer <token>"
-  channel_id: ""
-  muid: 0              # recipient user id
-  reply_side: tail     # head = first N chars of the last assistant reply, tail = last N chars
-  reply_chars: 100     # N (effective max 1900)
-  timeout: 5s
-state_dir: ~/.agent-monitor
-log_level: info
+  enabled: false                     # bool / 默认 false；开启后需要下面四项都填
+  url: http://127.0.0.1:8089/api/v1/messages  # string / 默认本地地址
+  token: ""                          # string / 无默认；Authorization: Bearer <token>，不要提交到仓库
+  channel_id: ""                     # string / 无默认；目标频道
+  muid: 0                            # int64 / 无默认；接收人 user id
+  reply_side: tail                   # head | tail / 默认 tail；idle_prompt 时截取最近回复的头或尾
+  reply_chars: 100                   # int / 默认 100；截取字符数（实际最大有效 1900）
+  timeout: 5s                        # duration / 默认 5s；推送请求超时
+
+# ── 本地状态与日志 ──────────────────────────────────────────────────────────
+state_dir: ~/.agent-monitor          # string / 默认 ~/.agent-monitor；SQLite 队列、锁、socket、日志都放这里
+log_level: info                      # debug | info | warn | error / 默认 info；守护进程日志级别（daemon.log）

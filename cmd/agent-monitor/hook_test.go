@@ -30,6 +30,7 @@ func testConfig(t *testing.T) *config.Config {
 	cfg.StateDir = dir
 	cfg.Agents.ClaudeCode.ConfigDirs = []config.ConfigDir{{Dir: filepath.Join(dir, "claude"), Client: "claude"}}
 	cfg.Agents.Antigravity.DataDir = filepath.Join(dir, "agy")
+	cfg.Agents.Grok.DataDir = filepath.Join(dir, "grok")
 	return cfg
 }
 

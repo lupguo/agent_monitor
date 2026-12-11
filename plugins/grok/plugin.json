@@ -1,0 +1,8 @@
+{
+  "name": "agent-monitor",
+  "version": "0.2.0",
+  "description": "Stream Grok CLI sessions (turns, models, tools, MCP calls) to Langfuse via the local agent-monitor daemon",
+  "author": {
+    "name": "lupguo"
+  }
+}

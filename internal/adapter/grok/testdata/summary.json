@@ -1,0 +1,24 @@
+{
+  "info": {
+    "id": "01a26419-92c7-7500-b5ed-efcd31d77afd",
+    "cwd": "/private/tmp"
+  },
+  "agent_id": "ag1.788caedf49ef4bf4b4c1a57a819dfdf0",
+  "attempt_id": "at1.b671d92c3dd14f989cfacadaea25fe2c",
+  "session_summary": "Run echo probe-hello command output",
+  "created_at": "2026-12-11T07:55:27.316323Z",
+  "updated_at": "2026-12-11T07:55:34.570264Z",
+  "num_messages": 14,
+  "num_chat_messages": 10,
+  "current_model_id": "grok-4.7",
+  "next_trace_turn": 1,
+  "chat_format_version": 1,
+  "session_kind": "headless",
+  "request_id": "b16fd153-c424-4ad0-a92a-87e89999819f",
+  "grok_home": "/tmp/grokprobe",
+  "last_active_at": "2026-12-11T07:55:34.570264Z",
+  "generated_title": "Run echo probe-hello command output",
+  "agent_name": "grok-build-plan",
+  "sandbox_profile": "off",
+  "reasoning_effort": "high"
+}

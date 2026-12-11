@@ -50,6 +50,13 @@ type Antigravity struct {
 	DataDir string `yaml:"data_dir"`
 }
 
+// Grok configures the Grok CLI adapter. DataDir is the CLI's home directory,
+// holding sessions/<encoded-cwd>/<session-id>/updates.jsonl.
+type Grok struct {
+	Enabled bool   `yaml:"enabled"`
+	DataDir string `yaml:"data_dir"`
+}
+
 type Truncate struct {
 	Prompt     int `yaml:"prompt"`
 	Assistant  int `yaml:"assistant"`
@@ -131,6 +138,7 @@ type Config struct {
 	Agents   struct {
 		ClaudeCode  ClaudeCode  `yaml:"claude_code"`
 		Antigravity Antigravity `yaml:"antigravity"`
+		Grok        Grok        `yaml:"grok"`
 	} `yaml:"agents"`
 	Truncate Truncate `yaml:"truncate"`
 	Redact   Redact   `yaml:"redact"`
@@ -196,6 +204,7 @@ func defaults() *Config {
 	c.Langfuse = Langfuse{Host: "http://localhost:3000", Environment: "dev"}
 	c.Agents.ClaudeCode = ClaudeCode{Enabled: true, ConfigDirs: []ConfigDir{{Dir: "~/.claude", Client: "claude"}}}
 	c.Agents.Antigravity = Antigravity{Enabled: true, DataDir: "~/.gemini/antigravity-cli"}
+	c.Agents.Grok = Grok{Enabled: true, DataDir: "~/.grok"}
 	c.Truncate = Truncate{Prompt: 4000, Assistant: 4000, Thinking: 2000, ToolInput: 2000, ToolOutput: 2000}
 	c.Redact.Enabled = true
 	c.Export = Export{BatchSize: 100, FlushInterval: time.Second, Timeout: 10 * time.Second, MaxSpool: 100000}
@@ -238,6 +247,7 @@ func Load(path string) (*Config, error) {
 	}
 	c.StateDir = expand(c.StateDir)
 	c.Agents.Antigravity.DataDir = expand(c.Agents.Antigravity.DataDir)
+	c.Agents.Grok.DataDir = expand(c.Agents.Grok.DataDir)
 	for i, d := range c.Agents.ClaudeCode.ConfigDirs {
 		if d.Dir == "" {
 			return nil, fmt.Errorf("config %s: agents.claude_code.config_dirs[%d]: dir is required", path, i)

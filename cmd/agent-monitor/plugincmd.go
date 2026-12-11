@@ -23,7 +23,7 @@ const (
 	agyPluginName = "agent-monitor"
 	agyTimeout    = 30 * time.Second
 	daemonWait    = 3 * time.Second
-	pluginUsage   = "usage: agent-monitor plugin install|uninstall|status antigravity [--config P] [--agy PATH]\n"
+	pluginUsage   = "usage: agent-monitor plugin install|uninstall|status antigravity|grok [--config P] [--agy PATH] [--grok PATH]\n"
 )
 
 // pluginDeps are the side effects `plugin` needs beyond the agy CLI,
@@ -52,14 +52,15 @@ func runPlugin(args []string, stdout, stderr io.Writer, deps pluginDeps) int {
 		fmt.Fprintf(stderr, "agent-monitor: unknown plugin action %q\n%s", action, pluginUsage)
 		return 2
 	}
-	if target != "antigravity" {
-		fmt.Fprintf(stderr, "agent-monitor: unknown plugin target %q (supported: antigravity)\n%s", target, pluginUsage)
+	if target != "antigravity" && target != "grok" {
+		fmt.Fprintf(stderr, "agent-monitor: unknown plugin target %q (supported: antigravity, grok)\n%s", target, pluginUsage)
 		return 2
 	}
 	fs := flag.NewFlagSet("plugin", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", config.DefaultPath(), "config file")
 	agyFlag := fs.String("agy", "", "path of the agy CLI (default: agy on PATH, then ~/.local/bin/agy)")
+	grokFlag := fs.String("grok", "", "path of the grok CLI (default: grok on PATH, then ~/.grok/bin/grok)")
 	if err := fs.Parse(args[2:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -71,6 +72,16 @@ func runPlugin(args []string, stdout, stderr io.Writer, deps pluginDeps) int {
 		return 2
 	}
 	p := &pluginRun{stdout: stdout, stderr: stderr, deps: deps, action: action, configPath: *configPath}
+	if target == "grok" {
+		switch action {
+		case "install":
+			return p.installGrok(*grokFlag)
+		case "uninstall":
+			return p.uninstallGrok(*grokFlag)
+		default:
+			return p.statusGrok(*grokFlag)
+		}
+	}
 	switch action {
 	case "install":
 		return p.install(*agyFlag)

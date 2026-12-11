@@ -6,3 +6,4 @@
 .idea/
 .playwright-mcp/
 .env*
+/plugins/grok/bin/

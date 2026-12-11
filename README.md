@@ -1,6 +1,6 @@
 # agent-monitor
 
-agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude Code 和 Antigravity CLI（agy）的执行过程实时上报到 [Langfuse](https://langfuse.com)：
+agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude Code、Antigravity CLI（agy）和 Grok CLI 的执行过程实时上报到 [Langfuse](https://langfuse.com)：
 每一轮对话、每次模型调用（Generation，含 token 用量）、每个工具 / Skill / MCP 调用、每个子 Agent 都会变成 Langfuse 里的一个观测，
 方便按仓库、会话、模型、工具做回放和统计。
 
@@ -19,7 +19,7 @@ agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude C
   `event` 模型 → `pipeline` 做仓库识别、先脱敏后截断、生成确定性 ID → `store` 写 SQLite 队列和已导出台账（去重）→
   `sink` 以 OTLP/HTTP 批量导出到 Langfuse，失败指数退避。
 - **触达**：hook 经 `ipc`（unix socket）送来的介入类通知，由 `notify` 推到 sapaude-msgs。
-- **CLI**：`import` 补导历史会话、`status` 查看队列与守护进程、`plugin` 一键安装 agy 插件，复用同一条解析与上报链路。
+- **CLI**：`import` 补导历史会话、`status` 查看队列与守护进程、`plugin` 一键安装 agy / grok 插件，复用同一条解析与上报链路。
 - Codex 适配器为预留接口，尚未实现。
 
 ## 组成
@@ -29,6 +29,8 @@ agent-monitor 是一个本地常驻的 Go 小工具（side-car），把 Claude C
 | `cmd/agent-monitor` | 唯一的二进制：`daemon` / `hook` / `import` / `plugin` / `status` / `notify` / `version` |
 | `plugins/claude-code` | Claude Code 插件：注册 hook，调用 `bin/agent-monitor hook --agent claude-code` |
 | `internal/adapter/antigravity` | agy 适配器：解析 `~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript_full.jsonl` |
+| `internal/adapter/grok` | grok 适配器：解析 `~/.grok/sessions/<会话>*/updates.jsonl` |
+| `plugins/grok` | Grok CLI 插件：注册 hook，调用 `bin/agent-monitor hook --agent grok` |
 | `.claude-plugin/marketplace.json` | 本仓库即一个插件市场，用于安装上面的插件 |
 | `configs/agent-monitor.example.yaml` | 配置样例 |
 | `deploy/langfuse-dev` | 本地 Langfuse v4（docker compose），见其 README |
@@ -46,6 +48,16 @@ make build plugin
 
 `make build` 生成 `bin/agent-monitor`；`make plugin` 再把它复制到 `plugins/claude-code/bin/agent-monitor`（插件 hook 调用的就是这个文件）。
 以后更新代码，重新执行 `make build plugin` 即可。
+
+版本号只有一个来源：仓库根目录的 `VERSION` 文件。构建时通过 `-ldflags -X main.version=$(VERSION)` 注入，
+`make plugin` 会同步写回 `plugins/claude-code/.claude-plugin/plugin.json`。
+
+```bash
+make version              # 查看当前版本
+make bump                 # 补丁号 +1（0.1.0 → 0.1.1），并同步 plugin.json
+make bump LEVEL=minor     # 次版本号 +1
+make release              # = make bump + make plugin：改代码后一键发版
+```
 
 ### 2. 配置
 
@@ -185,6 +197,34 @@ agents:
     data_dir: ~/.gemini/antigravity-cli
 ```
 
+### 6. 安装 Grok CLI 插件
+
+同样一条命令：
+
+```bash
+./bin/agent-monitor plugin install grok     # 安装（重复执行即升级）
+./bin/agent-monitor plugin status grok      # 查看 grok、插件、守护进程状态
+./bin/agent-monitor plugin uninstall grok   # 卸载（不停止守护进程）
+```
+
+可选参数：`--config P`（配置文件，会写进插件的 hook 命令里）、`--grok PATH`（默认依次找 `PATH` 中的 `grok` 和 `~/.grok/bin/grok`）。
+install 会在临时目录生成插件（`plugin.json`、`hooks/hooks.json`、复制当前的 `agent-monitor` 二进制），
+交给 `grok plugin validate` 校验、`grok plugin install --trust` 安装，再用 `grok plugin list --json` 核对，最后确认守护进程在运行。
+升级 agent-monitor 后先 `./bin/agent-monitor daemon install` 重启守护进程（新增适配器要重启才加载），再重新执行 `plugin install`。
+
+插件注册 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`、`SubagentStop`、`SessionEnd`，hook 不向 stdout 写任何内容。
+**不注册 `PreToolUse`**：那个事件的回复会决定工具是否执行，hook 没有必要参与。
+grok 只有在目录被信任后才跑 hook（`~/.grok/trusted_folders.toml`），新目录首次运行时可能会被问一次，或用 `grok --trust` 启动。
+
+配置项（默认值即可）：
+
+```yaml
+agents:
+  grok:
+    enabled: true
+    data_dir: ~/.grok
+```
+
 ## 使用
 
 ### 查看状态
@@ -228,6 +268,11 @@ langfuse:
 
 - **一轮对话 = 一个 trace**：根观测名为 `turn`，trace 名形如 `<repo>: <prompt 开头>`；下面挂着 Generation（以模型名命名，如
   `claude-opus-5-5`）、`tool:<工具名>`、`skill:<skill>`、`mcp:<server>/<tool>`、`agent:<子 Agent 类型>`。
+- **请求内容（Claude Code）**：每个 trace 还有一个 `request:<模型>` 观测（span），输入是该请求的完整 **system prompt**，
+  输出是完整的 **工具定义**（每个工具一条）；trace metadata 另外带 `system_chars`、`tools_count`、`tools_names`、
+  `shape_hash`。数据来自 transcript 里的 `api-request-shape` / `api-request` 记录。skill 正文（注入的 `isMeta` 消息）、
+  hook 注入的系统消息也会进入下一次 Generation 的输入；识别出的 skill 正文另发一个 `skill:<uuid>` 观测。
+  `truncate.system` / `truncate.tools` 控制这两类内容的截断，默认 `0`（全量）。
 - **按仓库过滤**：在 Traces / Observations 里按 tag `repo:<仓库名>` 过滤；所有观测都带 `agent:claude-code`，
   配置了 `client` 的目录还带 `client:<client>`（如 `client:claude` / `client:claude-work`，按客户端分开看用量时用它过滤），
   turn 根观测额外带本轮出现过的 `model:<m>`、`skill:<s>`、`mcp:<server>`。
@@ -239,6 +284,18 @@ langfuse:
     使用根会话的 session id；它是异步执行的，时间可能落在父轮次之外。
   - Generation 的 token：`input` 不含缓存命中，缓存命中在 `cache_read_input_tokens`；agy 没有 cache_creation，记为 0。
   - 读取 `…/skills/<name>/SKILL.md` 的 `read_file` 记为 `skill:<name>`；MCP 工具暂不区分，统一为 `tool:<名字>`。
+  - agy 的 transcript 只有 step 记录，**不包含 system prompt 和工具定义**（没有 `api-request-shape` 之类的记录，
+    `SYSTEM_MESSAGE` 只是会话内系统提醒），因此 agy 侧没有 `request` 观测。
+- **grok（Grok CLI）**：tag `agent:grok`、`client:grok`。区别：
+  - trace key 是 grok 自带的 prompt id（一轮 = 一次 agent loop），根观测仍是 `turn`；工具和 Generation 都直接挂在这轮下面
+    （grok 不记录哪个工具是哪次模型调用发起的，无法再嵌套一层）。
+  - **每轮一个 Generation**：grok 只按轮落盘 token 总量（`modelCalls` 也只是一个计数），没有单次调用的用量，
+    所以 metadata 里的 `model_calls` / `reasoning_tokens` 用来还原"这一轮调了几次模型"。一轮用过多个模型时，
+    Generation 的 `model` 取 token 占比最大的那个，完整分模型明细在 metadata `models`。
+  - 工具结果来自 `tool_call_update` 的 `output_for_prompt`（shell）或 `content`；没有结果的调用在轮结束时记为
+    `incomplete: no tool result`。MCP 调用经 `use_tool` 元工具，记为 `mcp:<server>/<tool>`。
+  - 子 agent（`spawn_subagent`）只记工具 span 和 metadata `subagent_session_id`，子会话按独立 Session 上报。
+  - Orca 机器人后台调用 grok 的会话同样上报，repo 名是机器人工作目录名（如 `cto`、`bot`）。
 - **Environment**：用配置里的 `environment`（如 `dev` / `prod`）区分来源。
 - **用户**：`user_id` 为空时取 `git config --global user.email`，再退回 `$USER`。
 

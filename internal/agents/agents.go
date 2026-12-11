@@ -5,6 +5,7 @@ import (
 	"github.com/lupguo/agent_monitor/internal/adapter"
 	"github.com/lupguo/agent_monitor/internal/adapter/antigravity"
 	"github.com/lupguo/agent_monitor/internal/adapter/claudecode"
+	"github.com/lupguo/agent_monitor/internal/adapter/grok"
 	"github.com/lupguo/agent_monitor/internal/config"
 )
 
@@ -16,6 +17,9 @@ func Enabled(cfg *config.Config) []adapter.Adapter {
 	}
 	if ag := cfg.Agents.Antigravity; ag.Enabled {
 		out = append(out, antigravity.New(ag.DataDir, antigravity.LoadWorkspaces(cfg.WorkspacesPath())))
+	}
+	if g := cfg.Agents.Grok; g.Enabled {
+		out = append(out, grok.New(g.DataDir))
 	}
 	return out
 }

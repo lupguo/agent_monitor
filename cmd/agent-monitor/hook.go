@@ -11,6 +11,7 @@ import (
 	"github.com/lupguo/agent_monitor/internal/adapter"
 	"github.com/lupguo/agent_monitor/internal/adapter/antigravity"
 	"github.com/lupguo/agent_monitor/internal/adapter/claudecode"
+	"github.com/lupguo/agent_monitor/internal/adapter/grok"
 	"github.com/lupguo/agent_monitor/internal/agents"
 	"github.com/lupguo/agent_monitor/internal/config"
 	"github.com/lupguo/agent_monitor/internal/ipc"
@@ -29,6 +30,8 @@ func hookAdapter(cfg *config.Config, agent string) adapter.Adapter {
 		return claudecode.New(agents.ClaudeDirs(cfg.Agents.ClaudeCode.ConfigDirs))
 	case antigravity.AgentName:
 		return antigravity.New(cfg.Agents.Antigravity.DataDir, nil)
+	case grok.AgentName:
+		return grok.New(cfg.Agents.Grok.DataDir)
 	}
 	return nil
 }
